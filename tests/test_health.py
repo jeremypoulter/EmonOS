@@ -171,6 +171,7 @@ def test_monitor_commit_failure_and_monotonic_deadline(tmp_path, probe_ok, mark_
     record_path = health / ("last-good.json" if outcome == "good" else "failures/test-boot.json")
     record = json.loads(record_path.read_text())
     assert record["elapsed_seconds"] == elapsed
+    assert record["preload_wait_seconds"] == 0
     assert record["outcome"] == outcome
     assert record["slot"] == "B" and record["version"] == "0.2.0-broken"
     assert ("rauc status mark-good" in commands) == probe_ok
@@ -181,17 +182,17 @@ def test_monitor_commit_failure_and_monotonic_deadline(tmp_path, probe_ok, mark_
         assert record["reason"] == "RAUC mark-good failed"
 
 
-@pytest.mark.parametrize("preload,probe_ok,outcome,elapsed,reason", [
+@pytest.mark.parametrize("preload,probe_ok,outcome,waited,elapsed,reason", [
     # First boot: a 700 s load is waited for, then the app window starts.
-    ("finishes-at-700", True, "good", 700, None),
+    ("finishes-at-700", True, "good", 700, 0, None),
     # The 300 s application window starts after the load, not at boot.
-    ("finishes-at-700", False, "failed", 1000, "application service not active"),
+    ("finishes-at-700", False, "failed", 700, 300, "application service not active"),
     # A failed preload ends the wait at once; the app window then fails.
-    ("failed", False, "failed", 300, "application service not active"),
+    ("failed", False, "failed", 0, 300, "application service not active"),
     # Docker or the preload never finishing still ends in the failure path.
-    ("hung", True, "failed", 3600, "first-boot image preload did not finish within 3600 seconds"),
+    ("hung", True, "failed", 3600, 0, "first-boot image preload did not finish within 3600 seconds"),
 ])
-def test_monitor_waits_for_first_boot_preload_within_its_bound(tmp_path, preload, probe_ok, outcome, elapsed, reason):
+def test_monitor_waits_for_first_boot_preload_within_its_bound(tmp_path, preload, probe_ok, outcome, waited, elapsed, reason):
     if not shutil.which("jq"):
         pytest.skip("install jq for host-only health policy tests")
     result, health, commands = run_monitor(tmp_path, probe_ok, True, preload)
@@ -200,6 +201,7 @@ def test_monitor_waits_for_first_boot_preload_within_its_bound(tmp_path, preload
     record = json.loads(record_path.read_text())
     assert record["outcome"] == outcome
     assert record["elapsed_seconds"] == elapsed
+    assert record["preload_wait_seconds"] == waited
     if reason:
         assert record["reason"] == reason
     assert ("systemctl reboot" in commands) == (outcome != "good")

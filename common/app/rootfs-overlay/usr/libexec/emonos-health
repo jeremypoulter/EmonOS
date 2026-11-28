@@ -17,11 +17,14 @@ preload_done=/mnt/data/.preload.done
 record() {
     destination=$1
     outcome=$2
-    elapsed=$(($(clock) - started))
+    # elapsed_seconds is the application window (bounded at 300 s);
+    # preload_wait_seconds is the factory first-boot image-preload wait before it.
+    elapsed=$(($(clock) - window_started))
     jq -n --arg version "$version" --arg slot "$slot" --arg boot_id "$boot_id" \
         --arg outcome "$outcome" --arg reason "$reason" --argjson elapsed "$elapsed" \
+        --argjson preload_wait "$((window_started - started))" \
         '{version:$version,slot:$slot,boot_id:$boot_id,outcome:$outcome,
-          elapsed_seconds:$elapsed,reason:$reason}' > "$destination.tmp"
+          elapsed_seconds:$elapsed,preload_wait_seconds:$preload_wait,reason:$reason}' > "$destination.tmp"
     mv "$destination.tmp" "$destination"
     sync
 }
@@ -45,8 +48,9 @@ if [ ! -e "$preload_done" ]; then
         sleep 5
     done
 fi
-deadline=$(($(clock) + 300))
-[ "$preload_timed_out" -eq 0 ] || deadline=$(clock)
+window_started=$(clock)
+deadline=$((window_started + 300))
+[ "$preload_timed_out" -eq 0 ] || deadline=$window_started
 
 while :; do
     remaining=$((deadline - $(clock)))
