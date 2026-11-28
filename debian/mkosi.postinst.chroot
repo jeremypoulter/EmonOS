@@ -6,5 +6,27 @@ kver=$(ls /usr/lib/modules)
 printf 'MODULES=list\nCOMPRESS=zstd\n' > /etc/initramfs-tools/conf.d/emonos.conf
 # Comma-separated: mkosi splits --environment values on whitespace.
 echo "$EMONOS_INITRD_MODULES" | tr , '\n' > /etc/initramfs-tools/modules
+# An unbootable slot must reset the machine so the bootloader falls back,
+# as a kernel panic does on the Buildroot variant, rather than stop at the
+# interactive (initramfs) shell.
+mkdir -p /etc/initramfs-tools/hooks
+cat > /etc/initramfs-tools/hooks/emonos-panic <<'HOOK'
+#!/bin/sh
+PREREQ=""
+prereqs() { echo "$PREREQ"; }
+case "$1" in prereqs) prereqs; exit 0 ;; esac
+. /usr/share/initramfs-tools/hook-functions
+cat >> "${DESTDIR}/scripts/functions" <<'FUNC'
+
+panic() {
+	echo "Kernel panic - not syncing: EmonOS initramfs: $*"
+	echo "Rebooting in 10 seconds.."
+	sleep 10
+	reboot -f
+	echo b > /proc/sysrq-trigger
+}
+FUNC
+HOOK
+chmod 755 /etc/initramfs-tools/hooks/emonos-panic
 mkdir -p /usr/lib/emonos
 mkinitramfs -o /usr/lib/emonos/initrd "$kver"

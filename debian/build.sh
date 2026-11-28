@@ -106,7 +106,7 @@ mkdir -p "$efi"
 grub-mkimage -O x86_64-efi -p /EFI/BOOT -o "$efi/bootx64.efi" \
     boot linux ext2 fat squash4 part_msdos part_gpt normal efi_gop loadenv \
     test echo serial terminfo
-sed -e 's|^\( *\)linux (hd0,gpt\([24]\))/bzImage .*|&\n\1initrd (hd0,gpt\2)/initrd|' \
+sed -e 's|^\( *\)linux (hd0,gpt\([24]\))/bzImage .*|& panic=10\n\1initrd (hd0,gpt\2)/initrd|' \
     "$ext/board/pc/x86-64-vm/grub.cfg.in" > "$efi/grub.cfg"
 grub-editenv "$efi/grubenv" create
 grub-editenv "$efi/grubenv" set ORDER='A B' A_OK=1 B_OK=0 A_TRY=0 B_TRY=0
