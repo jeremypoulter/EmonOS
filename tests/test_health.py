@@ -133,6 +133,9 @@ if [ -n "$FINISHES" ] && [ "$now" -ge "$FINISHES" ]; then echo x > "$MARKER"; fi
 echo "systemctl $*" >> "$CALLS"
 case "$*" in 'is-active emonos-preload.service') echo "$PRELOAD_STATE" ;; esac
 """)
+    # Failure diagnostics must never reach the host's journal or Docker daemon.
+    executable(bin_dir / "journalctl", "#!/bin/sh\nexit 0\n")
+    executable(bin_dir / "docker", "#!/bin/sh\nexit 0\n")
     executable(bin_dir / "rauc", f'#!/bin/sh\necho "rauc $*" >> "$CALLS"\nexit {0 if mark_ok else 1}\n')
     probe = tmp_path / "probe"
     executable(probe, f'#!/bin/sh\necho "application service not active"\nexit {0 if probe_ok else 1}\n')
@@ -150,6 +153,7 @@ case "$*" in 'is-active emonos-preload.service') echo "$PRELOAD_STATE" ;; esac
         "/mnt/data/.preload.done": marker,
         "/usr/libexec/emonos-health-probe": probe,
         "/run/emonos-health-probe.log": tmp_path / "probe.log",
+        "/dev/console": tmp_path / "console",
     }.items():
         assert source in text, source
         text = text.replace(source, str(destination))
