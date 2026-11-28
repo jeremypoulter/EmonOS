@@ -68,7 +68,7 @@ mkdir -p "$root/opt/emonos" "$root/mnt/boot"
 cp "$common/app/docker-compose.yml" "$common/app/images.lock" "$root/opt/emonos/"
 "$common/app/images-env.sh" "$common/app/images.lock" > "$root/opt/emonos/.env"
 systemctl --root="$root" enable systemd-networkd systemd-resolved docker \
-    mnt-data.mount var-lib-docker.mount var.mount mnt-boot.mount etc-ssh.mount \
+    mnt-data.mount var-lib-docker.mount var-lib-containerd.mount var.mount mnt-boot.mount etc-ssh.mount \
     emonos-first-boot.service emonos-preload.service emonos-app.service \
     emonos-persist.service emonos-health.service
 # Development only: passwordless root, matching the Buildroot variant.
