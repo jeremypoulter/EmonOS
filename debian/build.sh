@@ -30,7 +30,8 @@ export EMONOS_VERSION=${EMONOS_VERSION:-0.1.0}
 export EMONOS_RAUC_KEY_DIR=${EMONOS_RAUC_KEY_DIR:-$src/output/signing}
 export EMONOS_VARIANT=debian
 
-rm -rf "$out"
+mkdir -p "$out"
+find "$out" -mindepth 1 -delete
 mkdir -p "$work" "$images"
 # A checkout may drop the executable bit that mkosi requires on its scripts.
 chmod +x "$here/mkosi.postinst.chroot"
@@ -70,6 +71,9 @@ cp -a --remove-destination "$common/app/rootfs-overlay/." \
 # prepare-target.sh reads the architecture from Buildroot's .config.
 printf '%s\n' 'BR2_x86_64=y' > "$work/br2.config"
 BR2_CONFIG=$work/br2.config "$common/ota/prepare-target.sh" "$root"
+# Host keys generated while installing openssh-server would be shared by every
+# device. Remove them; sshd-keygen creates per-device keys on first boot.
+rm -f "$root"/etc/ssh/ssh_host_*
 mkdir -p "$root/opt/emonos" "$root/mnt/boot"
 cp "$common/app/docker-compose.yml" "$common/app/images.lock" "$root/opt/emonos/"
 "$common/app/images-env.sh" "$common/app/images.lock" > "$root/opt/emonos/.env"

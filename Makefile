@@ -42,10 +42,12 @@ ifeq ($(VARIANT),debian)
 # image preload. Use only on ephemeral hosts.
 DEBIAN_BUILDER ?= emonos-builder-debian:local
 emonos_x86_64_vm:
+	mkdir -p "$(abspath $(X86_OUTPUT))" "$(abspath $(EMONOS_RAUC_KEY_DIR))"
 	docker build --tag $(DEBIAN_BUILDER) $(CURDIR)/ci/builder -f $(CURDIR)/ci/builder/debian.Dockerfile
 	docker run --rm --privileged --env SOURCE_DATE_EPOCH --env EMONOS_VERSION --env EMONOS_APP_FAULT \
-	    --env EMONOS_RAUC_KEY_DIR=/workspace/output/signing --env EMONOS_DEBIAN_OUTPUT=/workspace/output/debian/x86-64-vm \
-	    --volume $(CURDIR):/workspace --volume /var/run/docker.sock:/var/run/docker.sock \
+	    --env EMONOS_RAUC_KEY_DIR=/signing --env EMONOS_DEBIAN_OUTPUT=/out \
+	    --volume $(CURDIR):/workspace --volume $(abspath $(EMONOS_RAUC_KEY_DIR)):/signing \
+	    --volume $(abspath $(X86_OUTPUT)):/out --volume /var/run/docker.sock:/var/run/docker.sock \
 	    --workdir /workspace $(DEBIAN_BUILDER) sh debian/build.sh
 else
 emonos_x86_64_vm:

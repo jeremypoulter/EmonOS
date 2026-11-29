@@ -33,3 +33,11 @@ meets the manifest, delete that step.
 - The kernel slot carries an initrd (squashfs is a module). An unbootable slot
   panics and reboots from the initrd, and `panic=10` is set for kernel panics,
   so the bootloader can fall back.
+
+## Known gaps
+
+- `mkosi --mirror` (25.3) moves only the main and updates archives to the
+  snapshot. The security archive still uses the live URL, so two builds from
+  the same snapshot can differ in security-fixed packages. Fixing it needs
+  either a snapshot of `debian-security` wired in through mkosi, or a local
+  mirror; it belongs with the offline-build work.
