@@ -116,14 +116,9 @@ test "$(wc -c < "$images/rootfs.squashfs")" -lt $((512 * 1024 * 1024))
 cp "$images/rootfs.squashfs" "$images/system.img"
 truncate -s 512M "$images/system.img"
 
-# 5. Signed RAUC bundle. Debian trixie ships RAUC 1.13, which rejects the
-# manifest's min-rauc-version=1.15 guard and explicit type=raw (1.13 infers
-# raw from .img). The device runs the same 1.13, so drop both from a copy.
-# Revisit when Debian ships RAUC 1.15 (forky) or a backport is used.
-cp -a "$common/ota" "$work/ota"
-sed -i -e '/^min-rauc-version=/d' -e '/^type=raw/d' "$work/ota/manifest.raucm.in"
+# 5. Signed RAUC bundle.
 HOST_DIR=/usr TARGET_DIR=$root BUILD_DIR=$work BINARIES_DIR=$images \
-    "$work/ota/bundle.sh" "$board"
+    "$common/ota/bundle.sh" "$board"
 
 # 6. Boot partition: Debian's GRUB with EmonOS's module list and A/B script,
 # plus an initrd line per slot.
