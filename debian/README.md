@@ -32,7 +32,7 @@ meets the manifest, delete that step.
 - RAUC compatible string is `emonos-debian-<board>`, so bundles cannot cross.
 - `/var` is a tmpfs, so `/var/lib/docker` and `/var/lib/containerd` are bind
   mounted from the data partition, and `DOCKER_HOST` points at `/run/docker.sock`.
-- The kernel slot carries an initrd (squashfs is a module). An unbootable slot
-  panics and reboots from the initrd, and `panic=10` is set for kernel panics,
-  so the bootloader can fall back.
+- The kernel slot carries an initrd (squashfs is a module). `panic=10` is set
+  on the kernel command line, so both a kernel panic and an unbootable slot
+  (initramfs-tools honours `panic=`) reboot and the bootloader can fall back.
 
