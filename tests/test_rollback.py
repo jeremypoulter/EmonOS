@@ -113,8 +113,14 @@ def test_kernel_panic_falls_back_to_known_good_slot(command, target, target_name
     command.console.sendline("systemctl reboot")
     target.deactivate(command)
     command.console.expect("Booting Slot B", timeout=120)
-    command.console.expect("Kernel panic - not syncing", timeout=60)
-    command.console.expect("Rebooting in 10 seconds", timeout=15)
+    # Buildroot's kernel panics when it cannot mount the slot. The Debian
+    # variant fails earlier, in the initramfs, which reboots on panic=.
+    index, _, _, _ = command.console.expect(
+        ["Kernel panic - not syncing", "Rebooting automatically due to panic= boot argument"],
+        timeout=60,
+    )
+    if index == 0:
+        command.console.expect("Rebooting in 10 seconds", timeout=15)
     command.console.expect("Booting Slot A", timeout=90)
     command.console.expect("emonos login: ", timeout=180)
     command.console.sendline("")
