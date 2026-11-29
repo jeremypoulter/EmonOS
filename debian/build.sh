@@ -66,11 +66,16 @@ printf '%s\n' 'Types: deb' \
     'Suites: trixie-security' 'Components: main' "Signed-By: $keyring" \
     > "$sandbox/etc/apt/sources.list.d/mkosi.sources"
 
+# Modules the initrd needs to mount a slot: squashfs plus the virtio disks the
+# VM uses, and the common SATA, NVMe, USB and SD controllers so the same image
+# also finds its disk on x86 hardware.
+initrd_modules=squashfs,virtio_pci,virtio_blk,virtio_scsi,ahci,nvme,sd_mod,usb-storage,uas,xhci_pci,mmc_block,sdhci_pci
+
 # 1. Debian packages -> root directory. mkosi writes the kernel next to it as
 # rootfs.vmlinuz, and mkosi.postinst.chroot leaves an initrd in /usr/lib/emonos.
 mkosi -C "$here" --architecture=x86-64 --output-dir="$work" \
     --sandbox-tree="$sandbox" --force \
-    --environment=EMONOS_INITRD_MODULES=squashfs,virtio_pci,virtio_blk build
+    --environment=EMONOS_INITRD_MODULES=$initrd_modules build
 
 # Record what was installed. mkosi.postinst.chroot writes the list, because
 # mkosi deletes the dpkg database before this point.
