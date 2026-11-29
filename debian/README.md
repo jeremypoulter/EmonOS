@@ -21,11 +21,9 @@ OTA scripts and genimage recipes. The recipe started from ramcq's mkosi gist.
 
 ## RAUC 1.13
 
-Debian trixie ships RAUC 1.13, but the shared manifest asks for a newer RAUC
-(`min-rauc-version`) and a `type=raw` slot. `build.sh` therefore builds the
-bundle from a *copy* of the manifest with those two lines removed. The shared
-manifest and the Buildroot variant are unchanged. When Debian ships a RAUC that
-meets the manifest, delete that step.
+Debian trixie ships RAUC 1.13. The shared manifest works with it and with
+Buildroot's 1.15: it doesn't set `min-rauc-version`, and leaves out `type=raw`,
+which 1.13 rejects and both versions infer from the `.img` file names.
 
 ## Differences from Buildroot
 
