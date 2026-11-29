@@ -7,7 +7,9 @@ OTA scripts and genimage recipes. The recipe started from ramcq's mkosi gist.
 ## Pinned sources
 
 - **Debian packages** come from `snapshot.debian.org` at `DEBIAN_SNAPSHOT`
-  (set in `build.sh` and the builder image; keep the two equal).
+  (set in `build.sh` and the builder image; keep the two equal). This covers
+  `trixie`, `trixie-updates` and `trixie-security`. `build.sh` writes the
+  sources itself, because mkosi's `--mirror` leaves `trixie-security` live.
 - **Docker** comes from Docker's own apt repository, which has no snapshots.
   The signing key is checked against a pinned fingerprint, and `docker-ce`,
   `docker-ce-cli` and `docker-compose-plugin` are pinned to exact versions in
@@ -34,10 +36,3 @@ meets the manifest, delete that step.
   panics and reboots from the initrd, and `panic=10` is set for kernel panics,
   so the bootloader can fall back.
 
-## Known gaps
-
-- `mkosi --mirror` (25.3) moves only the main and updates archives to the
-  snapshot. The security archive still uses the live URL, so two builds from
-  the same snapshot can differ in security-fixed packages. Fixing it needs
-  either a snapshot of `debian-security` wired in through mkosi, or a local
-  mirror; it belongs with the offline-build work.

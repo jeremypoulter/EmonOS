@@ -20,8 +20,9 @@ work=$out/work
 root=$work/rootfs
 board=x86-64-vm
 
-# Debian main and security come from snapshot.debian.org, and Docker's key is
-# pinned by fingerprint. Keep DEBIAN_SNAPSHOT equal to the builder image's.
+# Debian trixie, trixie-updates and trixie-security all come from
+# snapshot.debian.org, and Docker's key is pinned by fingerprint. Keep
+# DEBIAN_SNAPSHOT equal to the builder image's.
 snapshot=${DEBIAN_SNAPSHOT:-20261120T000000Z}
 docker_key_fpr=9DC858229FC7DD38854AE2D88D81803C0EBFCD88
 
@@ -52,10 +53,22 @@ printf '%s\n' 'Types: deb' 'URIs: https://download.docker.com/linux/debian' \
     'Signed-By: /usr/share/keyrings/docker.gpg' \
     > "$sandbox/etc/apt/sources.list.d/docker.sources"
 
+# Debian's repositories, pinned to the snapshot. mkosi's --mirror only covers
+# trixie and trixie-updates: it always takes trixie-security live from
+# security.debian.org. When the sandbox tree has an mkosi.sources, mkosi uses
+# it instead of writing its own.
+keyring=/usr/share/keyrings/debian-archive-keyring.gpg
+printf '%s\n' 'Types: deb' \
+    "URIs: https://snapshot.debian.org/archive/debian/$snapshot" \
+    'Suites: trixie trixie-updates' 'Components: main' "Signed-By: $keyring" '' \
+    'Types: deb' \
+    "URIs: https://snapshot.debian.org/archive/debian-security/$snapshot" \
+    'Suites: trixie-security' 'Components: main' "Signed-By: $keyring" \
+    > "$sandbox/etc/apt/sources.list.d/mkosi.sources"
+
 # 1. Debian packages -> root directory. mkosi writes the kernel next to it as
 # rootfs.vmlinuz, and mkosi.postinst.chroot leaves an initrd in /usr/lib/emonos.
 mkosi -C "$here" --architecture=x86-64 --output-dir="$work" \
-    --mirror="https://snapshot.debian.org/archive/debian/$snapshot" \
     --sandbox-tree="$sandbox" --force \
     --environment=EMONOS_INITRD_MODULES=squashfs,virtio_pci,virtio_blk build
 
