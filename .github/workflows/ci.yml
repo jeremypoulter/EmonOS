@@ -520,12 +520,14 @@ jobs:
           cp --reflink=auto --sparse=always \
             output/x86-64-vm/images/emonos-x86-64-vm.img output/wp7/x86-v1.img
           cp output/x86-64-vm/images/emonos-x86-64-vm.raucb output/wp7/x86-v1.raucb
-          for fixture in "0.2.0 none x86-v2" "0.2.0-broken fail-start x86-v2-broken"; do
-            set -- $fixture
-            EMONOS_VERSION=$1 EMONOS_APP_FAULT=$2 make VARIANT=debian emonos_x86_64_vm
+          while read -r version fault name; do
+            EMONOS_VERSION=$version EMONOS_APP_FAULT=$fault make VARIANT=debian emonos_x86_64_vm
             sudo chown -R "$USER" output
-            cp output/debian/x86-64-vm/images/emonos-x86-64-vm.raucb "output/wp7/$3.raucb"
-          done
+            cp output/debian/x86-64-vm/images/emonos-x86-64-vm.raucb "output/wp7/$name.raucb"
+          done <<'FIXTURES'
+          0.2.0 none x86-v2
+          0.2.0-broken fail-start x86-v2-broken
+          FIXTURES
 
       - name: Test healthy update, autonomous rollback and interrupted install
         env:
