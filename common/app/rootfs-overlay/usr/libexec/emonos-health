@@ -85,8 +85,9 @@ echo "EmonOS health: slot $slot version $version failed after $(($(clock) - star
 record "$directory/failures/$boot_id.json" failed
 echo "EmonOS health: slot $slot version $version failed: $reason" >&2
 # Say why the application was not up: its unit state and recent journal, and
-# the container list. Bounded (3+4+4s, inside the 15s left by TimeoutStartSec=315) so a wedged
-# docker daemon or journal cannot delay the reboot.
+# the container list. Bounded (3+4+4s) and within the 60s that TimeoutStartSec=3960 leaves after
+# the worst case 3600s preload wait plus 300s window, so a wedged docker daemon
+# or journal cannot delay the reboot or cut off the record.
 {
     echo "EmonOS health: emonos-app state: $(timeout 3 systemctl is-active emonos-app.service 2>&1)"
     timeout 4 journalctl -u emonos-app.service -n 25 --no-pager 2>&1

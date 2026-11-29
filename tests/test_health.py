@@ -153,10 +153,12 @@ case "$*" in 'is-active emonos-preload.service') echo "$PRELOAD_STATE" ;; esac
         "/mnt/data/.preload.done": marker,
         "/usr/libexec/emonos-health-probe": probe,
         "/run/emonos-health-probe.log": tmp_path / "probe.log",
-        "/dev/console": tmp_path / "console",
     }.items():
         assert source in text, source
         text = text.replace(source, str(destination))
+    # Append, so the failure reason and the diagnostics block are both kept.
+    assert ">/dev/console" in text
+    text = text.replace(">/dev/console", f">>{tmp_path / 'console'}")
     monitor = tmp_path / "monitor"
     executable(monitor, text)
     result = subprocess.run([str(monitor)], env=environment, capture_output=True, text=True)
@@ -184,6 +186,15 @@ def test_monitor_commit_failure_and_monotonic_deadline(tmp_path, probe_ok, mark_
     assert "is-active emonos-preload" not in commands
     if probe_ok and not mark_ok:
         assert record["reason"] == "RAUC mark-good failed"
+    # Failures put their reason, then the diagnostics, on the console; healthy
+    # boots stay quiet.
+    console = tmp_path / "console"
+    console_text = console.read_text() if console.exists() else ""
+    if outcome == "good":
+        assert console_text == ""
+    else:
+        assert f"failed after {elapsed}s: {record['reason']}" in console_text
+        assert "emonos-app state:" in console_text
 
 
 @pytest.mark.parametrize("preload,probe_ok,outcome,waited,elapsed,reason", [
