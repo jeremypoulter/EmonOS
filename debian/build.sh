@@ -21,10 +21,8 @@ root=$work/rootfs
 board=x86-64-vm
 
 # Debian trixie, trixie-updates and trixie-security all come from
-# snapshot.debian.org, and Docker's key is pinned by fingerprint. Keep
-# DEBIAN_SNAPSHOT equal to the builder image's.
+# snapshot.debian.org. Keep DEBIAN_SNAPSHOT equal to the builder image's.
 snapshot=${DEBIAN_SNAPSHOT:-20261120T000000Z}
-docker_key_fpr=9DC858229FC7DD38854AE2D88D81803C0EBFCD88
 
 export SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH:-$(git -C "$src" log -1 --format=%ct)}
 export EMONOS_VERSION=${EMONOS_VERSION:-0.1.0}
@@ -37,21 +35,8 @@ mkdir -p "$work" "$images"
 # A checkout may drop the executable bit that mkosi requires on its scripts.
 chmod +x "$here/mkosi.postinst.chroot"
 
-# Docker's apt repository. It cannot be snapshotted, so the key fingerprint
-# is verified and the package versions float within the stable channel.
 sandbox=$work/sandbox
-mkdir -p "$sandbox/etc/apt/sources.list.d" "$sandbox/usr/share/keyrings"
-curl -fsSL https://download.docker.com/linux/debian/gpg | gpg --dearmor \
-    > "$sandbox/usr/share/keyrings/docker.gpg"
-gpg --show-keys --with-colons "$sandbox/usr/share/keyrings/docker.gpg" |
-    grep -q "^fpr:::::::::$docker_key_fpr:" || {
-    echo 'Docker apt key fingerprint mismatch' >&2
-    exit 1
-}
-printf '%s\n' 'Types: deb' 'URIs: https://download.docker.com/linux/debian' \
-    'Suites: trixie' 'Components: stable' 'Architectures: amd64' \
-    'Signed-By: /usr/share/keyrings/docker.gpg' \
-    > "$sandbox/etc/apt/sources.list.d/docker.sources"
+mkdir -p "$sandbox/etc/apt/sources.list.d"
 
 # Debian's repositories, pinned to the snapshot. mkosi's --mirror only covers
 # trixie and trixie-updates: it always takes trixie-security live from
@@ -94,7 +79,7 @@ mkdir -p "$root/opt/emonos" "$root/mnt/boot"
 cp "$common/app/docker-compose.yml" "$common/app/images.lock" "$root/opt/emonos/"
 "$common/app/images-env.sh" "$common/app/images.lock" > "$root/opt/emonos/.env"
 systemctl --root="$root" enable systemd-networkd systemd-resolved docker \
-    mnt-data.mount var-lib-docker.mount var-lib-containerd.mount var.mount mnt-boot.mount etc-ssh.mount \
+    mnt-data.mount var-lib-docker.mount var.mount mnt-boot.mount etc-ssh.mount \
     emonos-first-boot.service emonos-preload.service emonos-app.service \
     emonos-persist.service emonos-health.service
 # Development only: passwordless root, matching the Buildroot variant.
