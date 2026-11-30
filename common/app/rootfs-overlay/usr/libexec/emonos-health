@@ -20,6 +20,7 @@ record() {
     # elapsed_seconds is the application window (bounded at 300 s);
     # preload_wait_seconds is the factory first-boot image-preload wait before it.
     elapsed=$(($(clock) - window_started))
+    # shellcheck disable=SC2016 # the single-quoted text is a jq program
     timeout 5 jq -n --arg version "$version" --arg slot "$slot" --arg boot_id "$boot_id" \
         --arg outcome "$outcome" --arg reason "$reason" --argjson elapsed "$elapsed" \
         --argjson preload_wait "$((window_started - started))" \
