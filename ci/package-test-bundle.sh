@@ -31,10 +31,10 @@ copy_if_present() {
 
 case "$target" in
     x86-64-vm)
-        files='emonos-x86-64-vm.img emonos-x86-64-vm.raucb emonos-x86-64-vm.raucb.sha256 OVMF.fd'
+        files='emonos-x86-64-vm.img emonos-x86-64-vm.raucb emonos-x86-64-vm.raucb.sha256 OVMF.fd kernel.img system.img'
         ;;
     rpi4)
-        files='emonos-rpi4.img emonos-rpi4.raucb emonos-rpi4.raucb.sha256 bootstate.img'
+        files='emonos-rpi4.img emonos-rpi4.raucb emonos-rpi4.raucb.sha256 bootstate.img kernel.img system.img'
         ;;
     *)
         echo "unknown target: $target" >&2
