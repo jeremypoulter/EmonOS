@@ -88,7 +88,9 @@ done
 # before the record is written so a full or unwritable health directory
 # (which aborts under set -e) still leaves a diagnosis.
 echo "EmonOS health: slot $slot version $version failed after $(($(clock) - started))s: $reason" >/dev/console 2>/dev/null || true
-record "$directory/failures/$boot_id.json" failed
+# Best effort on the failure path: a stalled disk must not stop the diagnostics
+# and the reboot below.
+record "$directory/failures/$boot_id.json" failed || true
 echo "EmonOS health: slot $slot version $version failed: $reason" >&2
 # Say why the application was not up: its unit state and recent journal, and
 # the container list. Bounded (3+4+4s, plus up to 18s for the record) and within the 60s that TimeoutStartSec=3960 leaves after
