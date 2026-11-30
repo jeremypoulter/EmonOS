@@ -20,13 +20,14 @@ record() {
     # elapsed_seconds is the application window (bounded at 300 s);
     # preload_wait_seconds is the factory first-boot image-preload wait before it.
     elapsed=$(($(clock) - window_started))
-    jq -n --arg version "$version" --arg slot "$slot" --arg boot_id "$boot_id" \
+    timeout 5 jq -n --arg version "$version" --arg slot "$slot" --arg boot_id "$boot_id" \
         --arg outcome "$outcome" --arg reason "$reason" --argjson elapsed "$elapsed" \
         --argjson preload_wait "$((window_started - started))" \
         '{version:$version,slot:$slot,boot_id:$boot_id,outcome:$outcome,
           elapsed_seconds:$elapsed,preload_wait_seconds:$preload_wait,reason:$reason}' > "$destination.tmp"
-    mv "$destination.tmp" "$destination"
-    # Bounded: a stalled disk must not hold the script past TimeoutStartSec.
+    timeout 3 mv "$destination.tmp" "$destination"
+    # jq, mv and sync are each bounded: a stalled data disk must not hold the
+    # script past TimeoutStartSec (5+3+5s here, then 3+4+4s of diagnostics).
     timeout 5 sync || true
 }
 
@@ -86,7 +87,7 @@ echo "EmonOS health: slot $slot version $version failed after $(($(clock) - star
 record "$directory/failures/$boot_id.json" failed
 echo "EmonOS health: slot $slot version $version failed: $reason" >&2
 # Say why the application was not up: its unit state and recent journal, and
-# the container list. Bounded (3+4+4s, plus 5s for the record's sync) and within the 60s that TimeoutStartSec=3960 leaves after
+# the container list. Bounded (3+4+4s, plus up to 13s for the record) and within the 60s that TimeoutStartSec=3960 leaves after
 # the worst case 3600s preload wait plus 300s window, so a wedged docker daemon
 # or journal cannot delay the reboot or cut off the record.
 {
