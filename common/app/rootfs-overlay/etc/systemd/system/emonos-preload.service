@@ -6,8 +6,17 @@ Before=emonos-app.service
 
 [Service]
 Type=oneshot
+# Factory first boot only (no completion marker): trim the data partition's
+# free space so the SD card has erased blocks ready for the docker load.
+# Imager and dd never discard, so a reused card otherwise erases while it
+# writes. On the bench Pi this cut the load from 352 s to 164 s; the trim
+# itself took 2.6 s (#97). '-' ignores a card or adapter without discard.
+ExecStartPre=-/bin/sh -c 'test -e /mnt/data/.preload.done || /usr/bin/fstrim -v /mnt/data'
 ExecStart=/usr/libexec/emonos-preload
 RemainAfterExit=yes
+# On a factory first boot emonos-health waits up to 3600 s for this unit's
+# completion marker. Bound the load to match, so a hung load ends too.
+TimeoutStartSec=3600
 
 [Install]
 WantedBy=multi-user.target
