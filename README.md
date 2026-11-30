@@ -291,9 +291,12 @@ Details:
   software emulation, with a warning. The job summary records which was used.
 - The Pi image is built and its repeated assembly is hashed, but it is not
   tested in CI: its bootloader and application tests still require the bench.
-  To test a live Pi, call `test.yml` with `mode: hardware`, the bench runner's
+  To test a live Pi, call `test.yml` with `variant: buildroot`, `mode: hardware`, the bench runner's
   labels in `runs_on`, `target: rpi4`, `pi_serial` and, if the card needs
   writing first, a `flash_command`. The steps are the same as for the VM.
+  `test.yml` runs the caller's revision and scripts on the selected runner, so
+  guard that caller with a trusted event (never `pull_request`) and use a runner
+  group that does not accept pull request workflows.
 - A clean Buildroot toolchain takes about 94 minutes on a hosted runner. The
   build checks for 40 GiB of free disk and fails early otherwise.
 - Each Buildroot image is assembled twice into the same output path and the
