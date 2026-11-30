@@ -263,19 +263,22 @@ tests/run.sh x86-64-vm -k 'data_partition_growth or persistent_identity_and_ssh'
 
 ## CI builds
 
-CI is split into three workflows under `.github/workflows/`:
+CI is split into four workflows under `.github/workflows/`:
 
-- `ci.yml` lints the tree, then calls the other two on every pull request and
+- `ci.yml` lints the tree, then calls the build and test workflows on every pull request and
   push to `main`.
-- `build.yml` builds one image for one variant and target (Buildroot or Debian,
-  x86-64 VM or Pi 4) and uploads it as the artifact `emonos-<variant>-<target>`
-  (kept for 3 days, so any run's image can be downloaded from the run page).
-  The artifact always has the same layout: `images/` (disk image, update bundle,
-  checksum, test firmware), `target/` (keyring and version file) and, for x86,
-  `fixtures/` (the v1, v2 and broken-v2 update bundles). `ci/package-test-bundle.sh`
-  builds it. Buildroot builds use the pinned host builder under `ci/builder/`
-  (see its README), a per-target ccache and a download cache keyed to the pinned
-  Buildroot revision; the full `output/` tree is deliberately not cached.
+- `build-buildroot.yml` and `build-debian.yml` each build one image for one
+  target (x86-64 VM or Pi 4; Debian has no Pi image yet) and upload it as the
+  artifact `emonos-<variant>-<target>` (kept for 3 days, so any run's image can
+  be downloaded from the run page). Both artifacts have the same layout:
+  `images/` (disk image, update bundle, checksum, test firmware), `target/`
+  (keyring and version file), `host/` (Buildroot's rauc) and, for x86,
+  `fixtures/` (the v1, v2 and broken-v2 update bundles).
+  `ci/package-test-bundle.sh` builds it. Buildroot builds use the pinned host
+  builder under `ci/builder/` (see its README), a per-target ccache and a
+  download cache keyed to the pinned Buildroot revision; the full `output/`
+  tree is deliberately not cached. The Debian build runs mkosi in its own
+  builder image.
 - `test.yml` is the single test workflow. It downloads a build artifact, places
   it where `tests/run.sh` expects it and runs the same suite whichever variant
   produced it. The only per-variant input is `EMONOS_VARIANT`, which selects the

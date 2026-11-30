@@ -1,7 +1,8 @@
 name: Test image
 
-# One test workflow for every variant. It downloads the artifact that build.yml
-# produced (emonos-<variant>-<target>), places it where tests/run.sh expects it
+# One test workflow for every variant. It downloads the artifact that
+# build-buildroot.yml or build-debian.yml produced (emonos-<variant>-<target>),
+# places it where tests/run.sh expects it
 # and runs the same suite. The only per-variant input is EMONOS_VARIANT, which
 # selects the RAUC compatible string.
 #

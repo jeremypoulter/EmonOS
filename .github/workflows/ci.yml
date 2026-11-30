@@ -73,26 +73,36 @@ jobs:
         # intentionally unavailable. git show checks this commit directly.
         run: git show --check --format= HEAD
 
-  build-x86:
-    name: Build ${{ matrix.variant }} x86-64-vm
+  build-buildroot:
+    name: Build buildroot ${{ matrix.target }}
     needs: lint
     strategy:
       fail-fast: false
       matrix:
-        variant: [buildroot, debian]
-    uses: ./.github/workflows/build.yml
+        include:
+          - target: x86-64-vm
+            fixtures: true
+          - target: rpi4
+            fixtures: false
+    uses: ./.github/workflows/build-buildroot.yml
     with:
-      variant: ${{ matrix.variant }}
-      target: x86-64-vm
-      fixtures: true
+      target: ${{ matrix.target }}
+      fixtures: ${{ matrix.fixtures }}
 
-  build-rpi4:
-    name: Build buildroot rpi4
+  # Debian has no rpi4 image yet; add it to this matrix when it exists.
+  build-debian:
+    name: Build debian ${{ matrix.target }}
     needs: lint
-    uses: ./.github/workflows/build.yml
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: x86-64-vm
+            fixtures: true
+    uses: ./.github/workflows/build-debian.yml
     with:
-      variant: buildroot
-      target: rpi4
+      target: ${{ matrix.target }}
+      fixtures: ${{ matrix.fixtures }}
 
   # The same test workflow runs against every variant. The Pi is built but not
   # tested here: its tests need the bench. To test a live Pi, add a job below
@@ -100,7 +110,7 @@ jobs:
   # labels, target: rpi4 and pi_serial.
   test:
     name: Test ${{ matrix.variant }} x86-64-vm
-    needs: build-x86
+    needs: [build-buildroot, build-debian]
     strategy:
       fail-fast: false
       matrix:

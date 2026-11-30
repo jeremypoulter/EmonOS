@@ -1,8 +1,8 @@
-name: Build image
+name: Build Buildroot image
 
-# Builds one image variant for one target and uploads it as the artifact
-# `emonos-<variant>-<target>`. Tests live in test.yml and consume that artifact,
-# so the same test workflow runs against every variant.
+# Builds the Buildroot image for one target and uploads it as the artifact
+# `emonos-buildroot-<target>`. The Debian route is build-debian.yml. Tests live
+# in test.yml and consume either artifact, so one test workflow covers both.
 #
 # Artifact layout (see ci/package-test-bundle.sh):
 #   images/    disk image, update bundle, checksum, test firmware
@@ -12,10 +12,6 @@ name: Build image
 on:
   workflow_call:
     inputs:
-      variant:
-        description: Image variant, buildroot or debian
-        type: string
-        required: true
       target:
         description: Hardware target, x86-64-vm or rpi4
         type: string
@@ -30,17 +26,15 @@ permissions:
 
 jobs:
   build:
-    name: Build ${{ inputs.variant }} ${{ inputs.target }}
+    name: Build buildroot ${{ inputs.target }}
     runs-on: ubuntu-24.04
     # A cold Buildroot build took about 94 minutes on a standard hosted runner.
     timeout-minutes: 180
     env:
-      VARIANT: ${{ inputs.variant }}
       TARGET: ${{ inputs.target }}
       # make target name: emonos_x86_64_vm or emonos_rpi4
       MAKE_TARGET: ${{ inputs.target == 'x86-64-vm' && 'emonos_x86_64_vm' || 'emonos_rpi4' }}
-      # Where the build leaves its tree.
-      BUILD_DIR: ${{ inputs.variant == 'debian' && format('output/debian/{0}', inputs.target) || format('output/{0}', inputs.target) }}
+      BUILD_DIR: output/${{ inputs.target }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -57,7 +51,7 @@ jobs:
           required=$((40 * 1024 * 1024 * 1024))
           available=$(df --output=avail -B1 . | tail -1)
           if test "$available" -lt "$required"; then
-            echo "EmonOS needs at least 40 GiB free for a clean $VARIANT $TARGET build;" \
+            echo "EmonOS needs at least 40 GiB free for a clean buildroot $TARGET build;" \
               "only $((available / 1024 / 1024 / 1024)) GiB is available." >&2
             exit 1
           fi
@@ -65,16 +59,13 @@ jobs:
       - name: Create ephemeral PoC signing credentials
         run: make rauc_dev_keys
 
-      # ---- Buildroot -----------------------------------------------------
       - name: Derive Buildroot cache keys
-        if: inputs.variant == 'buildroot'
         id: keys
         run: |
           echo "buildroot=$(git -C buildroot rev-parse HEAD)" >> "$GITHUB_OUTPUT"
           echo "CACHE_ROOT=$RUNNER_TEMP/emonos-cache" >> "$GITHUB_ENV"
 
       - name: Restore Buildroot downloads
-        if: inputs.variant == 'buildroot'
         id: downloads
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -82,7 +73,6 @@ jobs:
           key: buildroot-dl-${{ runner.os }}-${{ steps.keys.outputs.buildroot }}
 
       - name: Restore ${{ inputs.target }} compiler objects
-        if: inputs.variant == 'buildroot'
         id: ccache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -92,11 +82,9 @@ jobs:
             ccache-${{ runner.os }}-${{ inputs.target }}-${{ steps.keys.outputs.buildroot }}-
 
       - name: Set up Docker Buildx
-        if: inputs.variant == 'buildroot'
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
       - name: Build pinned host builder image
-        if: inputs.variant == 'buildroot'
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: ci/builder
@@ -108,7 +96,6 @@ jobs:
           cache-to: type=gha,mode=max,scope=builder-${{ inputs.target }}
 
       - name: Build Buildroot ${{ inputs.target }} image
-        if: inputs.variant == 'buildroot'
         env:
           EMONOS_CCACHE_MAXSIZE: 2G
         run: |
@@ -117,20 +104,8 @@ jobs:
             "$CACHE_ROOT/dl" "$CACHE_ROOT/ccache/$TARGET" \
             make "$MAKE_TARGET"
 
-      # ---- Debian --------------------------------------------------------
-      - name: Build Debian ${{ inputs.target }} image
-        if: inputs.variant == 'debian'
-        run: |
-          make VARIANT=debian "$MAKE_TARGET"
-          # The build runs as root in its own builder container.
-          sudo chown -R "$USER" output
-          # Buildroot's target/ is the root filesystem tree; Debian's is work/rootfs.
-          ln -sfn work/rootfs "$BUILD_DIR/target"
-
       # ---- Common checks -------------------------------------------------
       - name: Verify deterministic image assembly
-        # Only the Buildroot image has a rebuild-in-place path today.
-        if: inputs.variant == 'buildroot'
         env:
           EMONOS_CCACHE_MAXSIZE: 2G
         run: |
@@ -144,11 +119,11 @@ jobs:
           test "$before" = "$after"
 
       - name: Validate Pi redundant boot-state image and bundle
-        if: inputs.variant == 'buildroot' && inputs.target == 'rpi4'
+        if: inputs.target == 'rpi4'
         run: python3 tests/check_rpi4_image.py
 
       - name: Package the factory image for the test workflow
-        run: ci/package-test-bundle.sh "$TARGET" "$BUILD_DIR" "dist/emonos-$VARIANT-$TARGET"
+        run: ci/package-test-bundle.sh "$TARGET" "$BUILD_DIR" "dist/emonos-buildroot-$TARGET"
 
       - name: Record build evidence
         if: always()
@@ -181,18 +156,13 @@ jobs:
         env:
           EMONOS_CCACHE_MAXSIZE: 2G
         run: |
-          fixtures="dist/emonos-$VARIANT-$TARGET/fixtures"
+          fixtures="dist/emonos-buildroot-$TARGET/fixtures"
           cp "$BUILD_DIR/images/emonos-$TARGET.raucb" "$fixtures/x86-v1.raucb"
           cp "$BUILD_DIR/images/emonos-$TARGET.raucb.sha256" "$fixtures/x86-v1.raucb.sha256"
           while read -r version fault name; do
-            if test "$VARIANT" = debian; then
-              EMONOS_VERSION=$version EMONOS_APP_FAULT=$fault make VARIANT=debian "$MAKE_TARGET"
-              sudo chown -R "$USER" output
-            else
-              ci/builder/run.sh emonos-builder:ci \
-                "$CACHE_ROOT/dl" "$CACHE_ROOT/ccache/$TARGET" \
-                env EMONOS_VERSION="$version" EMONOS_APP_FAULT="$fault" make "$MAKE_TARGET"
-            fi
+            ci/builder/run.sh emonos-builder:ci \
+              "$CACHE_ROOT/dl" "$CACHE_ROOT/ccache/$TARGET" \
+              env EMONOS_VERSION="$version" EMONOS_APP_FAULT="$fault" make "$MAKE_TARGET"
             cp "$BUILD_DIR/images/emonos-$TARGET.raucb" "$fixtures/$name.raucb"
           done <<'FIXTURES'
           0.2.0 none x86-v2
@@ -201,7 +171,7 @@ jobs:
 
       # ---- Caches ---------------------------------------------------------
       - name: Record ccache statistics
-        if: ${{ !cancelled() && inputs.variant == 'buildroot' }}
+        if: ${{ !cancelled() }}
         env:
           EMONOS_CCACHE_MAXSIZE: 2G
         run: |
@@ -218,14 +188,14 @@ jobs:
           rm -f "$CACHE_ROOT/ccache/$TARGET/statslog"
 
       - name: Save Buildroot downloads
-        if: ${{ !cancelled() && inputs.variant == 'buildroot' && steps.downloads.outputs.cache-hit != 'true' }}
+        if: ${{ !cancelled() && steps.downloads.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/emonos-cache/dl
           key: buildroot-dl-${{ runner.os }}-${{ steps.keys.outputs.buildroot }}
 
       - name: Save ${{ inputs.target }} compiler objects
-        if: ${{ !cancelled() && inputs.variant == 'buildroot' && steps.ccache.outputs.cache-hit != 'true' }}
+        if: ${{ !cancelled() && steps.ccache.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/emonos-cache/ccache/${{ inputs.target }}
@@ -235,8 +205,8 @@ jobs:
       - name: Upload image for the test workflow
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: emonos-${{ inputs.variant }}-${{ inputs.target }}
-          path: dist/emonos-${{ inputs.variant }}-${{ inputs.target }}/
+          name: emonos-buildroot-${{ inputs.target }}
+          path: dist/emonos-buildroot-${{ inputs.target }}/
           if-no-files-found: error
           # Compression adds little for already-compressed bundles and slows
           # the 7 GiB sparse image down.
@@ -247,7 +217,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: build-evidence-${{ inputs.variant }}-${{ inputs.target }}-${{ github.sha }}
+          name: build-evidence-buildroot-${{ inputs.target }}-${{ github.sha }}
           path: ci-artifacts/
           if-no-files-found: warn
           retention-days: 14

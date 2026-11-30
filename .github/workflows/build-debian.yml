@@ -1,0 +1,113 @@
+name: Build Debian image
+
+# Builds the Debian (mkosi) image for one target and uploads it as the artifact
+# `emonos-debian-<target>`. The Buildroot route is build-buildroot.yml. Tests
+# live in test.yml and consume either artifact.
+#
+# Only x86-64-vm exists on this route so far; the Makefile rejects
+# VARIANT=debian for rpi4 until that image is implemented.
+#
+# Artifact layout is the same as the Buildroot one (ci/package-test-bundle.sh).
+
+on:
+  workflow_call:
+    inputs:
+      target:
+        description: Hardware target, x86-64-vm or rpi4
+        type: string
+        required: true
+      fixtures:
+        description: Also build the A/B update fixtures used by the update tests
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build debian ${{ inputs.target }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      TARGET: ${{ inputs.target }}
+      MAKE_TARGET: ${{ inputs.target == 'x86-64-vm' && 'emonos_x86_64_vm' || 'emonos_rpi4' }}
+      BUILD_DIR: output/debian/${{ inputs.target }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: true
+
+      - name: Check disk space for the build
+        run: |
+          # This is an ephemeral GitHub-hosted runner; the SDKs are not needed.
+          sudo rm -rf -- /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup
+          df -h . "$RUNNER_TEMP" /var/lib/docker
+          required=$((40 * 1024 * 1024 * 1024))
+          available=$(df --output=avail -B1 . | tail -1)
+          if test "$available" -lt "$required"; then
+            echo "EmonOS needs at least 40 GiB free for a clean debian $TARGET build;" \
+              "only $((available / 1024 / 1024 / 1024)) GiB is available." >&2
+            exit 1
+          fi
+
+      - name: Create ephemeral PoC signing credentials
+        run: make rauc_dev_keys
+
+      - name: Build Debian ${{ inputs.target }} image
+        run: |
+          make VARIANT=debian "$MAKE_TARGET"
+          # The build runs as root in its own builder container.
+          sudo chown -R "$USER" output
+          # Buildroot's target/ is the root filesystem tree; Debian's is work/rootfs.
+          ln -sfn work/rootfs "$BUILD_DIR/target"
+
+      - name: Package the factory image for the test workflow
+        run: ci/package-test-bundle.sh "$TARGET" "$BUILD_DIR" "dist/emonos-debian-$TARGET"
+
+      - name: Record build evidence
+        if: always()
+        run: |
+          mkdir -p ci-artifacts
+          image="$BUILD_DIR/images/emonos-$TARGET.img"
+          if test -f "$image"; then
+            sha256sum "$image" > ci-artifacts/image.sha256
+            sfdisk -d "$image" > ci-artifacts/partitions.sfdisk
+          fi
+          bundle="$BUILD_DIR/images/emonos-$TARGET.raucb"
+          if test -f "$bundle"; then
+            sha256sum "$bundle" > ci-artifacts/bundle.sha256
+          fi
+
+      - name: Build x86 A/B update fixtures
+        if: inputs.fixtures
+        run: |
+          fixtures="dist/emonos-debian-$TARGET/fixtures"
+          cp "$BUILD_DIR/images/emonos-$TARGET.raucb" "$fixtures/x86-v1.raucb"
+          cp "$BUILD_DIR/images/emonos-$TARGET.raucb.sha256" "$fixtures/x86-v1.raucb.sha256"
+          while read -r version fault name; do
+            EMONOS_VERSION=$version EMONOS_APP_FAULT=$fault make VARIANT=debian "$MAKE_TARGET"
+            sudo chown -R "$USER" output
+            cp "$BUILD_DIR/images/emonos-$TARGET.raucb" "$fixtures/$name.raucb"
+          done <<'FIXTURES'
+          0.2.0 none x86-v2
+          0.2.0-broken fail-start x86-v2-broken
+          FIXTURES
+
+      - name: Upload image for the test workflow
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: emonos-debian-${{ inputs.target }}
+          path: dist/emonos-debian-${{ inputs.target }}/
+          if-no-files-found: error
+          compression-level: 1
+          retention-days: 3
+
+      - name: Upload build evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: build-evidence-debian-${{ inputs.target }}-${{ github.sha }}
+          path: ci-artifacts/
+          if-no-files-found: warn
+          retention-days: 14
