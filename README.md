@@ -263,28 +263,47 @@ tests/run.sh x86-64-vm -k 'data_partition_growth or persistent_identity_and_ssh'
 
 ## CI builds
 
-`.github/workflows/ci.yml` lints the tree, then builds **both** supported images
-on every pull request and push to `main`, one per GitHub-hosted runner and in
-parallel: the x86-64 VM and the Raspberry Pi 4. Each target runs Buildroot in
-the pinned host builder under `ci/builder/` (see its README), with a per-target
-ccache and a download cache keyed to the pinned Buildroot revision. The full
-`output/` tree is deliberately not cached.
+CI is split into four workflows under `.github/workflows/`:
 
-- The x86 job runs the shared VM suite. It uses KVM when the runner exposes
-  `/dev/kvm` (standard hosted runners do) and otherwise falls back to TCG
+- `ci.yml` lints the tree, then calls the build and test workflows on every pull request and
+  push to `main`.
+- `build-buildroot.yml` and `build-debian.yml` each build one image for one
+  target (x86-64 VM or Pi 4; Debian has no Pi image yet) and upload it as the
+  artifact `emonos-<variant>-<target>` (kept for 3 days, so any run's image can
+  be downloaded from the run page). Both artifacts have the same layout:
+  `images/` (disk image, update bundle, checksum, test firmware), `target/`
+  (keyring and version file), `host/` (Buildroot's rauc) and, for x86,
+  `fixtures/` (the v1, v2 and broken-v2 update bundles).
+  `ci/package-test-bundle.sh` builds it. Buildroot builds use the pinned host
+  builder under `ci/builder/` (see its README), a per-target ccache and a
+  download cache keyed to the pinned Buildroot revision; the full `output/`
+  tree is deliberately not cached. The Debian build runs mkosi in its own
+  builder image.
+- `test.yml` is the single test workflow. It downloads a build artifact, places
+  it where `tests/run.sh` expects it and runs the same suite whichever variant
+  produced it. The only per-variant input is `EMONOS_VARIANT`, which selects the
+  RAUC compatible string.
+
+Details:
+
+- The x86 tests run in QEMU (`mode: vm`). They use KVM when the runner exposes
+  `/dev/kvm` (standard hosted runners do) and otherwise fall back to TCG
   software emulation, with a warning. The job summary records which was used.
 - The Pi image is built and its repeated assembly is hashed, but it is not
   tested in CI: its bootloader and application tests still require the bench.
+  To test a live Pi, call `test.yml` with `mode: hardware`, the bench runner's
+  labels in `runs_on`, `target: rpi4`, `pi_serial` and, if the card needs
+  writing first, a `flash_command`. The steps are the same as for the VM.
 - A clean Buildroot toolchain takes about 94 minutes on a hosted runner. The
-  job checks for 40 GiB of free disk before building and fails early otherwise.
-- Each image is assembled twice into the same output path and the SHA-256 must
-  match. A fixed source epoch, UTC, stable partition/filesystem IDs, root-owned
-  data staging and a canonical Docker archive support this. Buildroot's
-  reproducible mode only claims identical output for the same absolute path, so
-  cross-host or cross-checkout identity is not assumed.
-- Each job uploads compact evidence (hashes, partition table, Buildroot
-  configuration, test logs), not the raw ~7 GiB disk image. Run the workflow
-  manually with `upload_images` to attach the raw images.
+  build checks for 40 GiB of free disk and fails early otherwise.
+- Each Buildroot image is assembled twice into the same output path and the
+  SHA-256 must match. A fixed source epoch, UTC, stable partition/filesystem
+  IDs, root-owned data staging and a canonical Docker archive support this.
+  Buildroot's reproducible mode only claims identical output for the same
+  absolute path, so cross-host or cross-checkout identity is not assumed. The
+  Debian build is not yet checked this way.
+- Evidence (hashes, partition table, Buildroot configuration, test logs) is
+  uploaded separately from the image as `build-evidence-*` and `test-results-*`.
 
 The Raspberry Pi uses the same tests over its serial console. Supply the serial device at
 runtime rather than a numbered `/dev/ttyUSB*` path, which can change between boots. Use
