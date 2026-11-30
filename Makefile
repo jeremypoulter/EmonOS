@@ -43,6 +43,9 @@ ifeq ($(VARIANT),debian)
 DEBIAN_BUILDER ?= emonos-builder-debian:local
 emonos_x86_64_vm:
 	mkdir -p "$(abspath $(X86_OUTPUT))" "$(abspath $(EMONOS_RAUC_KEY_DIR))"
+	@# The build empties the output directory, so signing keys must not live in it.
+	@case "$(abspath $(EMONOS_RAUC_KEY_DIR))/" in "$(abspath $(X86_OUTPUT))/"*) \
+	    echo "EMONOS_RAUC_KEY_DIR must not be inside $(abspath $(X86_OUTPUT))" >&2; exit 1;; esac
 	docker build --tag $(DEBIAN_BUILDER) $(CURDIR)/ci/builder -f $(CURDIR)/ci/builder/debian.Dockerfile
 	docker run --rm --privileged --env SOURCE_DATE_EPOCH --env EMONOS_VERSION --env EMONOS_APP_FAULT \
 	    --env EMONOS_RAUC_KEY_DIR=/signing --env EMONOS_DEBIAN_OUTPUT=/out \

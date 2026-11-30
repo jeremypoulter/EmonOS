@@ -73,51 +73,55 @@ jobs:
         # intentionally unavailable. git show checks this commit directly.
         run: git show --check --format= HEAD
 
-  build-buildroot:
-    name: Build buildroot ${{ matrix.target }}
+  build-buildroot-x86-64-vm:
+    name: Build buildroot x86-64-vm
     needs: lint
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - target: x86-64-vm
-            fixtures: true
-          - target: rpi4
-            fixtures: false
     uses: ./.github/workflows/build-buildroot.yml
     with:
-      target: ${{ matrix.target }}
-      fixtures: ${{ matrix.fixtures }}
+      target: x86-64-vm
+      fixtures: true
+
+  # The Pi is built but not tested here, so no test job depends on it.
+  build-buildroot-rpi4:
+    name: Build buildroot rpi4
+    needs: lint
+    uses: ./.github/workflows/build-buildroot.yml
+    with:
+      target: rpi4
+      fixtures: false
 
   # Debian has no rpi4 image yet; add it to this matrix when it exists.
-  build-debian:
-    name: Build debian ${{ matrix.target }}
+  build-debian-x86-64-vm:
+    name: Build debian x86-64-vm
     needs: lint
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - target: x86-64-vm
-            fixtures: true
     uses: ./.github/workflows/build-debian.yml
     with:
-      target: ${{ matrix.target }}
-      fixtures: ${{ matrix.fixtures }}
+      target: x86-64-vm
+      fixtures: true
 
-  # The same test workflow runs against every variant. The Pi is built but not
-  # tested here: its tests need the bench. To test a live Pi, add a job below
-  # that calls test.yml with mode: hardware, runs_on set to the bench runner's
-  # labels, target: rpi4 and pi_serial.
-  test:
-    name: Test ${{ matrix.variant }} x86-64-vm
-    needs: [build-buildroot, build-debian]
-    strategy:
-      fail-fast: false
-      matrix:
-        variant: [buildroot, debian]
+  # The same test workflow runs against every variant, and each test depends
+  # only on its own image build. The Pi is built but not tested here: its tests
+  # need the bench. To test a live Pi, add a job below that calls test.yml with
+  # variant, mode: hardware, runs_on set to the bench runner's labels,
+  # target: rpi4 and pi_serial. test.yml runs the caller's revision and scripts
+  # on that runner, so guard the job with a trusted event (never pull_request)
+  # and use a runner group that does not accept pull request workflows.
+  test-buildroot:
+    name: Test buildroot x86-64-vm
+    needs: build-buildroot-x86-64-vm
     uses: ./.github/workflows/test.yml
     with:
-      variant: ${{ matrix.variant }}
+      variant: buildroot
+      target: x86-64-vm
+      mode: vm
+      update_tests: true
+
+  test-debian:
+    name: Test debian x86-64-vm
+    needs: build-debian-x86-64-vm
+    uses: ./.github/workflows/test.yml
+    with:
+      variant: debian
       target: x86-64-vm
       mode: vm
       update_tests: true
