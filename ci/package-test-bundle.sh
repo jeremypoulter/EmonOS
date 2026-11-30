@@ -45,6 +45,16 @@ for file in $files; do
     copy_if_present "$file"
 done
 
+# Buildroot bundles are written by Buildroot's rauc, which is newer than the
+# distribution's, so ship it (and its private libraries) for the host checks.
+# Debian has no host/ tree; the test workflow uses the runner's rauc instead.
+if test -x "$build/host/bin/rauc"; then
+    mkdir -p "$dest/host/bin" "$dest/host/lib"
+    cp -L "$build/host/bin/rauc" "$dest/host/bin/rauc"
+    find "$build/host/lib" -maxdepth 1 \( -type f -o -type l \) -name '*.so*' \
+        -exec cp -aL {} "$dest/host/lib/" \;
+fi
+
 # -L: Debian presents work/rootfs as target/ through a symlink.
 cp -L "$build/target/etc/rauc/keyring.pem" "$dest/target/etc/rauc/keyring.pem"
 cp -L "$build/target/usr/lib/emonos/version" "$dest/target/usr/lib/emonos/version"

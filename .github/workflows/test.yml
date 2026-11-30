@@ -79,9 +79,14 @@ jobs:
           sudo apt-get update
           sudo apt-get install --yes jq strace rauc
           python -m pip install --requirement tests/requirements.txt
-          # The host-side checks run rauc from the build tree's host/bin.
-          mkdir -p "$OUT/host/bin"
-          ln -sf "$(command -v rauc)" "$OUT/host/bin/rauc"
+          # The host-side checks run rauc from the build tree's host/bin. Use the
+          # one shipped with the image when there is one (Buildroot), else the
+          # runner's.
+          if ! test -x "$OUT/host/bin/rauc"; then
+            mkdir -p "$OUT/host/bin"
+            ln -sf "$(command -v rauc)" "$OUT/host/bin/rauc"
+          fi
+          chmod +x "$OUT/host/bin/rauc"
 
       - name: Install QEMU
         if: inputs.mode == 'vm'
