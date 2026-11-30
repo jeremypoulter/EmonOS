@@ -62,9 +62,10 @@ service (`emonos-health`) calls the same mark-good path it uses on x86.
 ## Reboot into the trial
 
 After an install, something must run `reboot '0 tryboot'` instead of a plain
-reboot. The update flow checks for `emonos-pending` and does so. If the flag is
-set but a plain reboot happens, the committed slot boots and the pending flag is
-cleared at boot, so the update is retried, not lost.
+reboot, based on the `emonos-pending` flag. That wrapper is not written yet. If
+a plain reboot happens while the flag is set, the committed slot boots; the
+update flow should then notice the stale flag and retry or clear it. Both
+points are open for the implementation.
 
 ## Requirements and risks
 
