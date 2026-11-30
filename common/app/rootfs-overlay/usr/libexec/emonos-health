@@ -25,11 +25,12 @@ record() {
         --arg outcome "$outcome" --arg reason "$reason" --argjson elapsed "$elapsed" \
         --argjson preload_wait "$((window_started - started))" \
         '{version:$version,slot:$slot,boot_id:$boot_id,outcome:$outcome,
-          elapsed_seconds:$elapsed,preload_wait_seconds:$preload_wait,reason:$reason}')
+          elapsed_seconds:$elapsed,preload_wait_seconds:$preload_wait,reason:$reason}') || return 1
+    # Explicit returns: set -e is off inside a function called with '|| true'.
     # The open of the file on the data disk happens inside the bounded tee, not
     # in this shell, so a stalled open cannot outlast TimeoutStartSec either.
-    printf '%s\n' "$json" | timeout 5 tee "$destination.tmp" > /dev/null
-    timeout 3 mv "$destination.tmp" "$destination"
+    printf '%s\n' "$json" | timeout 5 tee "$destination.tmp" > /dev/null || return 1
+    timeout 3 mv "$destination.tmp" "$destination" || return 1
     # jq, tee, mv and sync are each bounded: a stalled data disk must not hold
     # the script past TimeoutStartSec (5+5+3+5s here, then 3+4+4s of diagnostics).
     timeout 5 sync || true
