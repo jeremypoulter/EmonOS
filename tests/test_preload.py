@@ -138,3 +138,14 @@ def test_unreadable_archive_fails_instead_of_hanging(tmp_path):
         pytest.fail("emonos-preload hung when the archive could not be opened")
     assert result.returncode != 0
     assert not (data / ".preload.done").exists()
+
+
+def test_first_boot_trims_data_partition_before_loading():
+    """The preload unit trims /mnt/data only on a factory first boot, and never fails on it."""
+    unit = (Path(__file__).parents[1]
+            / "common/app/rootfs-overlay/etc/systemd/system/emonos-preload.service").read_text()
+    pre = [line for line in unit.splitlines() if line.startswith("ExecStartPre=")]
+    assert len(pre) == 1
+    assert pre[0].startswith("ExecStartPre=-")
+    assert "test -e /mnt/data/.preload.done ||" in pre[0]
+    assert "fstrim" in pre[0] and "/mnt/data" in pre[0]
