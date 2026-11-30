@@ -29,4 +29,7 @@ FUNC
 HOOK
 chmod 755 /etc/initramfs-tools/hooks/emonos-panic
 mkdir -p /usr/lib/emonos
+# CleanPackageMetadata=yes deletes the dpkg database after this script, so
+# record the installed packages now. build.sh copies the list to images/.
+dpkg-query -W -f='${Package}=${Version}\n' > /usr/lib/emonos/packages.txt
 mkinitramfs -o /usr/lib/emonos/initrd "$kver"

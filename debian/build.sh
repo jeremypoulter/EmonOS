@@ -72,11 +72,9 @@ mkosi -C "$here" --architecture=x86-64 --output-dir="$work" \
     --sandbox-tree="$sandbox" --force \
     --environment=EMONOS_INITRD_MODULES=squashfs,virtio_pci,virtio_blk build
 
-# Record what was installed, so the Docker repository's floating packages
-# (containerd.io) can be pinned in mkosi.conf from a known-good build.
-mkdir -p "$images"
-dpkg-query --admindir="$root/var/lib/dpkg" -W -f='${Package}=${Version}\n' \
-    > "$images/packages.txt"
+# Record what was installed. mkosi.postinst.chroot writes the list, because
+# mkosi deletes the dpkg database before this point.
+cp "$root/usr/lib/emonos/packages.txt" "$images/packages.txt"
 
 # 2. Shared overlay and hooks, as Buildroot's post-build step applies them.
 cp -a --remove-destination "$common/app/rootfs-overlay/." \
