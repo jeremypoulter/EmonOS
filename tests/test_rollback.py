@@ -31,45 +31,6 @@ def wait_for_commit(command) -> dict:
     return record
 
 
-PROBE_TIMELINE: dict = {}
-
-
-def probe_mark(name: str) -> None:
-    """Issue #103 probe only: host wall-clock timeline of the test."""
-    import time
-    from common import report_directory
-    PROBE_TIMELINE[name] = round(time.time() - float(os.environ.get("EMONOS_PROBE_T0", "0")), 1)
-    report = report_directory("x86-64-vm")
-    report.mkdir(parents=True, exist_ok=True)
-    (report / "timeline.json").write_text(json.dumps(PROBE_TIMELINE, indent=1))
-
-
-def probe_sampler(command) -> None:
-    """Issue #103 probe only: stream guest state to the virtio-serial port."""
-    from test_probe_103 import _push_file
-    sampler = Path(__file__).parents[1] / "ci/probe-103/guest-sampler.sh"
-    try:
-        _push_file(command, sampler, "/run/probe-sampler.sh")
-        command.run_check("setsid /run/probe-sampler.sh light < /dev/null > /dev/null 2>&1 &", timeout=120)
-    except Exception:  # noqa: BLE001 - diagnostics only
-        pass
-
-
-def probe_diag(command, tag: str) -> None:
-    """Issue #103 probe only: record why and how this boot started."""
-    probe_mark(tag)
-    for cmd in [
-        f"echo PROBE-{tag} bootstatus=$(cat /sys/class/watchdog/watchdog0/bootstatus) "
-        "cs=$(cat /sys/devices/system/clocksource/clocksource0/current_clocksource) "
-        "slot=$(grep -o 'rauc.slot=[AB]' /proc/cmdline) up=$(cut -d' ' -f1 /proc/uptime)",
-        "dmesg | grep -iE 'tsc|clocksource' | head -20",
-    ]:
-        try:
-            command.run(cmd, timeout=120)
-        except Exception:  # noqa: BLE001 - diagnostics only
-            pass
-
-
 def reboot_into(command, target, slot: str, *, autonomous: bool = False) -> None:
     if not autonomous:
         command.run_check("sync")
@@ -81,11 +42,9 @@ def reboot_into(command, target, slot: str, *, autonomous: bool = False) -> None
     # its post-login kernel-console silencing and prompt-settle path.
     command.console.sendline("")
     target.activate(command)
-    probe_diag(command, f"after-reboot-{slot}")
 
 
 def prepare_update(command, target_name: str, host_path: str, version: str) -> dict:
-    probe_diag(command, "factory")
     assert command.run_check("cat /usr/lib/emonos/version") == ["0.1.0"]
     assert wait_for_commit(command)["slot"] == "A"
     command.run_check(app_check_command(), timeout=120)
@@ -217,24 +176,15 @@ def test_broken_update_rolls_back_autonomously(command, target, target_name: str
     if os.environ.get("EMONOS_RUN_ROLLBACK_TEST") != "1":
         pytest.skip("set EMONOS_RUN_ROLLBACK_TEST=1 to install the broken app bundle")
     original = prepare_update(command, target_name, os.environ["EMONOS_WP7_BUNDLE_HOST"], "0.2.0-broken")
-    probe_mark("installed")
     reboot_into(command, target, "B")
     assert command.run_check("cat /usr/lib/emonos/version") == ["0.2.0-broken"]
     assert command.poll_until_success("systemctl is-failed --quiet emonos-app.service", tries=20,
                                       timeout=40.0, sleepduration=2)
     failed_boot_id = command.run_check("cat /proc/sys/kernel/random/boot_id")[0]
-    probe_sampler(command)
-    probe_mark("b-idle")
     # No host/client reboot request: the shipped health monitor must cause it.
     reboot_into(command, target, "A", autonomous=True)
-    command.run("journalctl --list-boots --no-pager | tail -n 5", timeout=300)
-    command.run("journalctl -b -1 -o short-monotonic --no-pager | tail -n 60", timeout=300)
-    command.run("journalctl -b -1 -k -o short-monotonic --no-pager | grep -iE 'tsc|clocksource|watchdog' | head -20",
-                timeout=300)
     assert command.run_check("cat /usr/lib/emonos/version") == ["0.1.0"]
     assert wait_for_commit(command)["slot"] == "A"
-    command.run("ls -la /mnt/data/health /mnt/data/health/failures", timeout=120)
-    probe_mark("rolled-back")
     record = read_record(command, f"/mnt/data/health/failures/{failed_boot_id}.json")
     assert record["slot"] == "B" and record["version"] == "0.2.0-broken"
     assert record["outcome"] == "failed" and 299 <= record["elapsed_seconds"] <= 301
