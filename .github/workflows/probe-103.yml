@@ -14,7 +14,7 @@ permissions:
   actions: read
 
 concurrency:
-  group: probe-103-${{ github.ref }}
+  group: probe-103-pv-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -25,11 +25,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        variant: [ci, nostrace, pv]
+        variant: [pv]
         rep: [1, 2, 3, 4]
-        exclude:
-          - variant: nostrace
-            rep: 4
     env:
       OUT: output/x86-64-vm
       REPORT: output/probe
@@ -52,6 +49,8 @@ jobs:
             cat /sys/kernel/mm/transparent_hugepage/enabled /sys/kernel/mm/transparent_hugepage/defrag
             cat /proc/sys/kernel/numa_balancing 2>/dev/null || true
             df -h / /tmp /mnt 2>/dev/null || true
+            echo "host clocksource: $(cat /sys/devices/system/clocksource/clocksource0/current_clocksource)"
+            sudo dmesg | grep -iE 'tsc|clocksource|kvm|hyper|nested|x2apic' | head -60 || true
           } | tee "$REPORT/runner.txt"
 
       - name: Download the x86 image built by CI run 46514335514
@@ -76,7 +75,7 @@ jobs:
           ci/probe-103/build-kernel.sh "$RUNNER_TEMP/kernel" ci/probe-103/vm-guest.config
           mkdir -p "$RUNNER_TEMP/kpart"
           cp "$RUNNER_TEMP/kernel/bzImage" "$RUNNER_TEMP/kpart/bzImage"
-          mksquashfs "$RUNNER_TEMP/kpart" "$RUNNER_TEMP/kernel.sqfs" -comp zlib -noappend -all-root -quiet
+          mksquashfs "$RUNNER_TEMP/kpart" "$RUNNER_TEMP/kernel.sqfs" -comp gzip -noappend -all-root -quiet
           size=$(stat -c %s "$RUNNER_TEMP/kernel.sqfs")
           test "$size" -lt $((65536 * 512))
           # kernel-a is GPT partition 2: sectors 32768..98303.

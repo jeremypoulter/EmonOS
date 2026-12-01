@@ -56,6 +56,9 @@ def test_probe_first_boot(command, target_name: str) -> None:
             save()
             raise
         line = " ".join(out)
+        if "up=" in line:
+            milestones.setdefault("clock", []).append(
+                [round(time.time() - started, 2), float(line.rsplit("up=", 1)[1].split()[0])])
         if "preload=done" in line and "preload" not in milestones:
             milestones["preload"] = time.time() - started
         if "health=active" in line:
