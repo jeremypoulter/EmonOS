@@ -2,6 +2,7 @@
 # Issue #103 probe: guest-side sampler. Writes to the virtio-serial port named
 # org.emonos.probe (falls back to /run/probe.log). Uses shell builtins where it
 # can so that sampling a slow guest does not itself fork hundreds of processes.
+mode=${1:-full}
 out=/run/probe.log
 for d in /sys/class/virtio-ports/*; do
     read -r name < "$d/name" 2>/dev/null || continue
@@ -58,11 +59,13 @@ while :; do
         dmesg | tail -n "$((total - seen))" | sed 's/^/K /'
         seen=$total
     fi
-    if [ $((n % 6)) -eq 1 ]; then
+    if [ $((n % 6)) -eq 1 ] && [ "$mode" != light ]; then
         echo "B awk $(bench awk 'BEGIN{s=0;for(i=0;i<1000000;i++)s+=i;print s}')"
         echo "B dd $(bench dd if=/dev/zero of=/dev/null bs=1 count=100000)"
         # shellcheck disable=SC2016
         echo "B fork $(bench sh -c 'i=0; while [ $i -lt 20 ]; do /bin/true; i=$((i+1)); done')"
+    fi
+    if [ $((n % 6)) -eq 1 ]; then
         tasks
     fi
     sleep 5
