@@ -15,7 +15,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  # TEMPORARY issue #103 verification: own group so the fix-only run continues.
+  group: ${{ github.workflow }}-${{ github.ref }}-probe103
   cancel-in-progress: true
 
 jobs:
@@ -445,3 +446,113 @@ jobs:
           path: output/${{ matrix.target }}/images/emonos-${{ matrix.target }}.img
           if-no-files-found: error
           retention-days: 3
+
+      - name: Upload update fixtures for the issue 103 verification (temporary)
+        if: ${{ !cancelled() && matrix.test }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: probe-103-fixtures
+          path: |
+            output/wp7/x86-v1.img
+            output/wp7/x86-v2-broken.raucb
+            output/x86-64-vm/images/OVMF.fd
+          if-no-files-found: error
+          retention-days: 3
+
+  probe-rollback:
+    # TEMPORARY issue #103 verification of the fixed build: the real autonomous
+    # rollback test three times per runner, with host and guest diagnostics.
+    name: Issue 103 rollback ${{ matrix.rep }}
+    needs: build
+    if: ${{ !cancelled() && github.event_name == 'workflow_dispatch' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 110
+    strategy:
+      fail-fast: false
+      matrix:
+        rep: [1, 2, 3, 4, 5, 6, 7, 8]
+    env:
+      REPORT: output/probe
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Record runner
+        run: |
+          mkdir -p "$REPORT"
+          {
+            echo "variant=fix rep=${{ matrix.rep }}"
+            echo "vendor=$(cat /sys/class/dmi/id/sys_vendor) product=$(cat /sys/class/dmi/id/product_name)"
+            uname -a
+            nproc
+            lscpu
+            free -m
+            for p in /sys/module/kvm*/parameters/*; do echo "$p=$(cat "$p" 2>/dev/null)"; done
+          } | tee "$REPORT/runner.txt"
+
+      - name: Download this run's x86 factory image and broken update
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: probe-103-fixtures
+          path: output
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes qemu-system-x86 ovmf strace jq
+          python3 -m venv .venv
+          .venv/bin/pip install --quiet --requirement tests/requirements.txt
+          ls -la output/wp7 output/x86-64-vm/images
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
+            | sudo tee /etc/udev/rules.d/99-kvm4all.rules > /dev/null
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          echo quit | qemu-system-x86_64 -accel kvm -machine q35 -cpu host -m 256 \
+            -display none -nodefaults -S -monitor stdio > /dev/null
+
+      - name: Run the autonomous rollback test three times
+        timeout-minutes: 95
+        env:
+          EMONOS_QEMU_CPU: host
+          EMONOS_QEMU_DISABLE_IO_URING: '1'
+          EMONOS_QEMU_MIN_AVAILABLE_MB: '4096'
+          EMONOS_RUN_ROLLBACK_TEST: '1'
+        run: |
+          broken="$GITHUB_WORKSPACE/output/wp7/x86-v2-broken.raucb"
+          export EMONOS_QEMU_BASE_DISK="$GITHUB_WORKSPACE/output/wp7/x86-v1.img"
+          export EMONOS_QEMU_RAUC_BUNDLE="$broken" EMONOS_WP7_BUNDLE_HOST="$broken"
+          sync
+          for i in 1 2 3; do
+            dir="$GITHUB_WORKSPACE/$REPORT/run$i"
+            mkdir -p "$dir"
+            export EMONOS_TEST_REPORT_DIR="$dir"
+            export EMONOS_QEMU_EXTRA_ARGS="-accel kvm -smp 4 -device virtio-serial-pci,id=probeser -chardev file,id=probelog,path=$dir/guest-probe.log -device virtserialport,bus=probeser.0,chardev=probelog,name=org.emonos.probe"
+            vmstat -t -w 5 > "$dir/host-vmstat.txt" 2>&1 &
+            vmstat_pid=$!
+            sudo python3 ci/probe-103/host-sampler.py "$dir" 2> "$dir/host-sampler.err" &
+            sampler_pid=$!
+            EMONOS_PROBE_T0=$(date +%s)
+            export EMONOS_PROBE_T0
+            if EMONOS_TEST_PYTHON=.venv/bin/python tests/run.sh x86-64-vm -q -k broken_update_rolls_back_autonomously \
+              > "$dir/pytest.txt" 2>&1; then
+              result=pass
+            else
+              result="fail $?"
+            fi
+            sudo kill "$sampler_pid" 2> /dev/null || true
+            kill "$vmstat_pid" 2> /dev/null || true
+            sleep 2
+            sudo chown -R "$(id -u):$(id -g)" "$dir"
+            echo "run $i: $result $(tr -d '\n ' < "$dir/timeline.json" 2>/dev/null)" | tee -a "$GITHUB_WORKSPACE/$REPORT/summary.txt"
+          done
+
+      - name: Upload verification evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: probe-103-fix-${{ matrix.rep }}
+          path: output/probe
+          if-no-files-found: warn
+          retention-days: 7
