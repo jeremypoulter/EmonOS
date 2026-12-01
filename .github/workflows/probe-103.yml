@@ -1,0 +1,135 @@
+name: Probe issue 103 (temporary)
+
+# Temporary diagnostic workflow for issue #103. It boots the x86 factory image
+# built by an earlier CI run several times per runner and records host- and
+# guest-side evidence of the slow first boot. It is not part of the PR.
+
+on:
+  push:
+    branches: [claude/project-thread-039g3d]
+    paths: ['.github/workflows/probe-103.yml', 'ci/probe-103/**', 'tests/test_probe_103.py']
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: probe-103-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  probe:
+    name: Probe ${{ matrix.variant }} ${{ matrix.rep }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [ci, nostrace, pv]
+        rep: [1, 2, 3, 4]
+        exclude:
+          - variant: nostrace
+            rep: 4
+    env:
+      OUT: output/x86-64-vm
+      REPORT: output/probe
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Record runner
+        run: |
+          mkdir -p "$REPORT"
+          {
+            echo "variant=${{ matrix.variant }} rep=${{ matrix.rep }}"
+            echo "vendor=$(cat /sys/class/dmi/id/sys_vendor) product=$(cat /sys/class/dmi/id/product_name)"
+            uname -a
+            nproc
+            lscpu
+            free -m
+            grep -m1 -E '^flags' /proc/cpuinfo
+            grep -m1 -E '^vmx flags' /proc/cpuinfo || true
+            for p in /sys/module/kvm*/parameters/*; do echo "$p=$(cat "$p" 2>/dev/null)"; done
+            cat /sys/kernel/mm/transparent_hugepage/enabled /sys/kernel/mm/transparent_hugepage/defrag
+            cat /proc/sys/kernel/numa_balancing 2>/dev/null || true
+            df -h / /tmp /mnt 2>/dev/null || true
+          } | tee "$REPORT/runner.txt"
+
+      - name: Download the x86 image built by CI run 46514335514
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: emonos-buildroot-x86-64-vm
+          path: output/x86-64-vm
+          run-id: 46514335514
+          github-token: ${{ github.token }}
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes qemu-system-x86 ovmf strace jq squashfs-tools libelf-dev
+          python3 -m venv .venv
+          .venv/bin/pip install --quiet --requirement tests/requirements.txt
+          ls -la "$OUT" "$OUT/images"
+
+      - name: Build and install the paravirtual guest kernel
+        if: matrix.variant == 'pv'
+        run: |
+          ci/probe-103/build-kernel.sh "$RUNNER_TEMP/kernel" ci/probe-103/vm-guest.config
+          mkdir -p "$RUNNER_TEMP/kpart"
+          cp "$RUNNER_TEMP/kernel/bzImage" "$RUNNER_TEMP/kpart/bzImage"
+          mksquashfs "$RUNNER_TEMP/kpart" "$RUNNER_TEMP/kernel.sqfs" -comp zlib -noappend -all-root -quiet
+          size=$(stat -c %s "$RUNNER_TEMP/kernel.sqfs")
+          test "$size" -lt $((65536 * 512))
+          # kernel-a is GPT partition 2: sectors 32768..98303.
+          dd if="$RUNNER_TEMP/kernel.sqfs" of="$OUT/images/emonos-x86-64-vm.img" bs=512 seek=32768 conv=notrunc status=none
+          cp "$RUNNER_TEMP/kernel/kernel.config" "$REPORT/pv-kernel.config"
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
+            | sudo tee /etc/udev/rules.d/99-kvm4all.rules > /dev/null
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          echo quit | qemu-system-x86_64 -accel kvm -machine q35 -cpu host -m 256 \
+            -display none -nodefaults -S -monitor stdio > /dev/null
+
+      - name: Boot the factory image three times
+        timeout-minutes: 135
+        env:
+          EMONOS_QEMU_CPU: host
+          EMONOS_QEMU_MIN_AVAILABLE_MB: '4096'
+          EMONOS_QEMU_RAUC_BUNDLE: ${{ github.workspace }}/output/x86-64-vm/images/emonos-x86-64-vm.raucb
+          EMONOS_RUN_PROBE_103: '1'
+          EMONOS_PROBE_BUDGET: '1800'
+        run: |
+          if test "${{ matrix.variant }}" != nostrace; then
+            export EMONOS_QEMU_DISABLE_IO_URING=1
+          fi
+          sync
+          for i in 1 2 3; do
+            dir="$GITHUB_WORKSPACE/$REPORT/boot$i"
+            mkdir -p "$dir"
+            export EMONOS_TEST_REPORT_DIR="$dir"
+            export EMONOS_QEMU_EXTRA_ARGS="-accel kvm -smp 4 -device virtio-serial-pci,id=probeser -chardev file,id=probelog,path=$dir/guest-probe.log -device virtserialport,bus=probeser.0,chardev=probelog,name=org.emonos.probe"
+            vmstat -t -w 5 > "$dir/host-vmstat.txt" 2>&1 &
+            vmstat_pid=$!
+            sudo python3 ci/probe-103/host-sampler.py "$dir" 2> "$dir/host-sampler.err" &
+            sampler_pid=$!
+            EMONOS_PROBE_T0=$(date +%s)
+            export EMONOS_PROBE_T0
+            EMONOS_TEST_PYTHON=.venv/bin/python tests/run.sh x86-64-vm -q -k probe_first_boot \
+              > "$dir/pytest.txt" 2>&1 || echo "boot $i: pytest exit $?" | tee -a "$GITHUB_WORKSPACE/$REPORT/summary.txt"
+            sudo kill "$sampler_pid" 2> /dev/null || true
+            kill "$vmstat_pid" 2> /dev/null || true
+            sleep 2
+            sudo chown -R "$(id -u):$(id -g)" "$dir"
+            echo "boot $i: $(tr -d '\n ' < "$dir/milestones.json" 2>/dev/null)" | tee -a "$GITHUB_WORKSPACE/$REPORT/summary.txt"
+          done
+
+      - name: Upload probe evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: probe-103-${{ matrix.variant }}-${{ matrix.rep }}
+          path: output/probe
+          if-no-files-found: warn
+          retention-days: 7
