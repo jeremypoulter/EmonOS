@@ -98,7 +98,7 @@ with open(dest, 'w') as output:
     assert (result.returncode == 0) == success, result.stderr
 
 
-def run_monitor(tmp_path, probe_ok, mark_ok, preload="done"):
+def run_monitor(tmp_path, probe_ok, mark_ok, preload="done", journal_status=0):
     """Run a path-instrumented copy of the monitor on a fake monotonic clock.
 
     preload: "done" (marker present, as on every boot after the first),
@@ -134,8 +134,8 @@ echo "systemctl $*" >> "$CALLS"
 case "$*" in 'is-active emonos-preload.service') echo "$PRELOAD_STATE" ;; esac
 """)
     # Failure diagnostics must never reach the host's journal or Docker daemon.
-    executable(bin_dir / "journalctl", "#!/bin/sh\nexit 0\n")
-    executable(bin_dir / "docker", "#!/bin/sh\nexit 0\n")
+    executable(bin_dir / "journalctl", f'#!/bin/sh\necho "journal-marker"\nexit {journal_status}\n')
+    executable(bin_dir / "docker", "#!/bin/sh\necho docker-marker\nexit 0\n")
     executable(bin_dir / "rauc", f'#!/bin/sh\necho "rauc $*" >> "$CALLS"\nexit {0 if mark_ok else 1}\n')
     probe = tmp_path / "probe"
     executable(probe, f'#!/bin/sh\necho "application service not active"\nexit {0 if probe_ok else 1}\n')
@@ -195,6 +195,16 @@ def test_monitor_commit_failure_and_monotonic_deadline(tmp_path, probe_ok, mark_
     else:
         assert f"failed after {elapsed}s: {record['reason']}" in console_text
         assert "emonos-app state:" in console_text
+        assert "journal-marker" in console_text and "docker-marker" in console_text
+
+
+def test_failing_journalctl_does_not_stop_docker_diagnostics_or_reboot(tmp_path):
+    if not shutil.which("jq"):
+        pytest.skip("install jq for host-only health policy tests")
+    result, health, commands = run_monitor(tmp_path, False, True, journal_status=1)
+    assert result.returncode == 1, result.stderr
+    assert "docker-marker" in (tmp_path / "console").read_text()
+    assert "systemctl reboot" in commands
 
 
 @pytest.mark.parametrize("preload,probe_ok,outcome,waited,elapsed,reason", [
