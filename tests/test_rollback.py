@@ -183,6 +183,13 @@ def test_broken_update_rolls_back_autonomously(command, target, target_name: str
     failed_boot_id = command.run_check("cat /proc/sys/kernel/random/boot_id")[0]
     # No host/client reboot request: the shipped health monitor must cause it.
     reboot_into(command, target, "A", autonomous=True)
+    if target_name == "x86-64-vm":
+        # A hardware-watchdog reset of a stalled trial boot also lands in A,
+        # but without the monitor's verdict (issue #103). QEMU's i6300ESB
+        # reports such a reset as WDIOF_CARDRESET (32) on the next boot.
+        assert command.run_check("cat /sys/class/watchdog/watchdog0/bootstatus") == ["0"], (
+            "slot B was reset by the hardware watchdog before emonos-health reached a verdict"
+        )
     assert command.run_check("cat /usr/lib/emonos/version") == ["0.1.0"]
     assert wait_for_commit(command)["slot"] == "A"
     record = read_record(command, f"/mnt/data/health/failures/{failed_boot_id}.json")
