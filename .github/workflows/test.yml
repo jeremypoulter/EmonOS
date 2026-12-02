@@ -1,0 +1,262 @@
+name: Test image
+
+# One test workflow for every variant. It downloads the artifact that
+# build-buildroot.yml or build-debian.yml produced (emonos-<variant>-<target>),
+# places it where tests/run.sh expects it
+# and runs the same suite. The only per-variant input is EMONOS_VARIANT, which
+# selects the RAUC compatible string.
+#
+# `mode` picks where the suite runs:
+#   vm        QEMU on a hosted runner (x86-64-vm)
+#   hardware  a self-hosted runner wired to a real board over serial; supply
+#             `runs_on` labels, `pi_serial` and optionally `flash_command`.
+# `update_tests` runs only in vm mode: its x86 fixtures do not exist for a Pi.
+# Both modes call tests/run.sh with the same target, so adding a live Pi means
+# adding a caller, not new test steps.
+
+on:
+  workflow_call:
+    inputs:
+      variant:
+        type: string
+        required: true
+      target:
+        type: string
+        required: true
+      mode:
+        type: string
+        default: vm
+      runs_on:
+        description: JSON runner label or array of labels
+        type: string
+        default: '"ubuntu-24.04"'
+      artifact:
+        description: Build artifact name; defaults to emonos-<variant>-<target>
+        type: string
+        default: ''
+      update_tests:
+        description: Run the healthy update, rollback and power-cut tests (needs fixtures/)
+        type: boolean
+        default: false
+      pi_serial:
+        description: Serial device of the board (hardware mode)
+        type: string
+        default: ''
+      flash_command:
+        description: Command that writes $EMONOS_IMAGE to the board and boots it (hardware mode)
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Test ${{ inputs.variant }} ${{ inputs.target }} (${{ inputs.mode }})
+    runs-on: ${{ fromJSON(inputs.runs_on) }}
+    timeout-minutes: 90
+    env:
+      VARIANT: ${{ inputs.variant }}
+      TARGET: ${{ inputs.target }}
+      EMONOS_VARIANT: ${{ inputs.variant }}
+      OUT: output/${{ inputs.target }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: true
+
+      - name: Download the built image
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: ${{ inputs.artifact || format('emonos-{0}-{1}', inputs.variant, inputs.target) }}
+          path: output/${{ inputs.target }}
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.14.7'
+
+      - name: Install test dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes jq strace rauc
+          python -m pip install --requirement tests/requirements.txt
+          # The host-side checks run rauc from the build tree's host/bin. Use the
+          # one shipped with the image when there is one (Buildroot), else the
+          # runner's.
+          # Artifacts do not keep the executable bit, so test for the file.
+          if test -f "$OUT/host/bin/rauc"; then
+            chmod +x "$OUT/host/bin/rauc"
+          else
+            mkdir -p "$OUT/host/bin"
+            ln -s "$(command -v rauc)" "$OUT/host/bin/rauc"
+          fi
+
+      - name: Install QEMU
+        if: inputs.mode == 'vm'
+        run: sudo apt-get install --yes qemu-system-x86 ovmf
+
+      - name: Test host-side helpers
+        run: python -m pytest -q tests/test_qemu_launcher.py tests/test_docker_archive.py tests/test_ota_scripts.py tests/test_flash_script.py tests/test_health.py tests/test_preload.py tests/test_ci_evidence.py
+
+      - name: Reject update tests on hardware
+        if: inputs.update_tests && inputs.mode == 'hardware'
+        run: |
+          echo '::error::update_tests runs only in vm mode; the x86 update fixtures do not exist for a Pi.'
+          exit 1
+
+      - name: Enable KVM acceleration if the runner offers it
+        id: kvm
+        if: inputs.mode == 'vm'
+        run: |
+          # Standard hosted runners expose /dev/kvm (nested virtualization) but
+          # restrict it to the kvm group. Relax it for this ephemeral runner,
+          # then prove QEMU can really initialise KVM before relying on it.
+          accel=tcg
+          if test -c /dev/kvm; then
+            echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
+              | sudo tee /etc/udev/rules.d/99-kvm4all.rules > /dev/null
+            sudo udevadm control --reload-rules
+            sudo udevadm trigger --settle --name-match=kvm
+            if echo quit | qemu-system-x86_64 -accel kvm -machine q35 -cpu host -m 256 \
+                -display none -nodefaults -S -monitor stdio > /dev/null 2>&1; then
+              accel=kvm
+            fi
+          fi
+          if test "$accel" = tcg; then
+            echo '::warning::KVM is unavailable; falling back to slow TCG emulation.'
+          fi
+          echo "accel=$accel" >> "$GITHUB_OUTPUT"
+          {
+            echo "### Runner: $VARIANT $TARGET test"
+            echo '```'
+            echo "vCPUs: $(nproc)"
+            lscpu | sed -n 's/^Model name: *//p'
+            free -m | sed -n '2p'
+            echo "guest acceleration: $accel"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Flash the board
+        if: inputs.mode == 'hardware' && inputs.flash_command != ''
+        env:
+          EMONOS_IMAGE: ${{ github.workspace }}/output/${{ inputs.target }}/images/emonos-${{ inputs.target }}.img
+          FLASH_COMMAND: ${{ inputs.flash_command }}
+        run: sh -c "$FLASH_COMMAND"
+
+      - name: Run the ${{ inputs.target }} suite (${{ inputs.mode == 'vm' && (steps.kvm.outputs.accel == 'kvm' && 'KVM' || 'TCG fallback') || 'hardware' }})
+        env:
+          # KVM runs the guest at near-native speed. If the runner cannot offer
+          # it, fall back to portable TCG emulation; first boot is then close
+          # to the shipped 300-second health deadline.
+          EMONOS_QEMU_CPU: ${{ steps.kvm.outputs.accel == 'kvm' && 'host' || 'max' }}
+          EMONOS_QEMU_EXTRA_ARGS: ${{ steps.kvm.outputs.accel == 'kvm' && '-accel kvm -smp 4' || '-accel tcg,thread=multi -smp 4' }}
+          EMONOS_QEMU_DISABLE_IO_URING: '1'
+          EMONOS_QEMU_MIN_AVAILABLE_MB: '4096'
+          EMONOS_QEMU_RAUC_BUNDLE: ${{ github.workspace }}/output/${{ inputs.target }}/images/emonos-${{ inputs.target }}.raucb
+          EMONOS_RUN_REBOOT_TEST: '1'
+          EMONOS_PI_SERIAL: ${{ inputs.pi_serial }}
+        run: |
+          report="output/test-results/$TARGET"
+          mkdir -p "$report"
+          if test "${{ inputs.mode }}" = vm; then
+            # Flush dirty pages so they do not compete with the guest's I/O.
+            sync
+            # Record host CPU steal, I/O wait and pressure while the guest runs,
+            # so a slow first boot can be attributed to the runner.
+            vmstat -t -w 5 > "$report/host-vmstat.txt" 2>&1 &
+            vmstat_pid=$!
+            { while sleep 5; do date -u +%T; cat /proc/pressure/cpu /proc/pressure/io; done; } \
+              > "$report/host-pressure.txt" 2>&1 &
+            pressure_pid=$!
+            trap 'kill "$vmstat_pid" "$pressure_pid" 2> /dev/null || true' EXIT
+          fi
+          tests/run.sh "$TARGET" -q
+
+      - name: Summarize guest reboots
+        if: ${{ !cancelled() }}
+        run: |
+          console="output/test-results/$TARGET/labgrid/console_main"
+          test -f "$console" || exit 0
+          clean=$(mktemp)
+          sed 's/\x1b\[[0-9;?]*[A-Za-z]//g' "$console" | tr -d '\r' > "$clean"
+          {
+            echo "### Guest console: $VARIANT $TARGET"
+            echo '```'
+            echo "Guest boots (Booting Slot A): $(grep -c 'Booting Slot A' "$clean" || true)"
+            echo "Orderly restarts: $(grep -c 'reboot: Restarting system' "$clean" || true)"
+            echo "Health-monitor shutdowns: $(grep -c 'Stopped EmonOS bounded application health' "$clean" || true)"
+            echo 'One orderly restart is expected (test_feed_survives_reboot). Any'
+            echo 'health-monitor shutdown means the app missed the 300-second deadline.'
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Test healthy update, autonomous rollback and interrupted install
+        if: inputs.update_tests
+        env:
+          EMONOS_QEMU_BASE_DISK: ${{ github.workspace }}/output/${{ inputs.target }}/images/emonos-${{ inputs.target }}.img
+          EMONOS_QEMU_CPU: ${{ steps.kvm.outputs.accel == 'kvm' && 'host' || 'max' }}
+          EMONOS_QEMU_EXTRA_ARGS: ${{ steps.kvm.outputs.accel == 'kvm' && '-accel kvm -smp 4' || '-accel tcg,thread=multi -smp 4' }}
+          EMONOS_QEMU_DISABLE_IO_URING: '1'
+          EMONOS_QEMU_MIN_AVAILABLE_MB: '4096'
+          EMONOS_PI_SERIAL: ${{ inputs.pi_serial }}
+        run: |
+          healthy="$GITHUB_WORKSPACE/$OUT/fixtures/x86-v2.raucb"
+          broken="$GITHUB_WORKSPACE/$OUT/fixtures/x86-v2-broken.raucb"
+          EMONOS_QEMU_RAUC_BUNDLE="$healthy" \
+          EMONOS_WP7_BUNDLE_HOST="$healthy" \
+          EMONOS_RUN_COMMIT_TEST=1 \
+          EMONOS_TEST_REPORT_DIR="output/test-results/$TARGET/wp7-commit" \
+            tests/run.sh "$TARGET" -q -k healthy_update_commits_and_reboots
+          EMONOS_QEMU_RAUC_BUNDLE="$broken" \
+          EMONOS_WP7_BUNDLE_HOST="$broken" \
+          EMONOS_RUN_ROLLBACK_TEST=1 \
+          EMONOS_TEST_REPORT_DIR="output/test-results/$TARGET/wp7-rollback" \
+            tests/run.sh "$TARGET" -q -k broken_update_rolls_back_autonomously
+          EMONOS_QEMU_RAUC_BUNDLE="$healthy" \
+          EMONOS_WP7_BUNDLE_HOST="$healthy" \
+          EMONOS_RUN_POWER_CUT_TEST=1 \
+          EMONOS_TEST_REPORT_DIR="output/test-results/$TARGET/wp7-power-cut" \
+            tests/run.sh "$TARGET" -q -k interrupted_install_keeps_active_slot
+
+      - name: Show guest console tail after test failures
+        if: failure()
+        run: |
+          # The login-prompt timeouts are hard to diagnose from the pytest
+          # output alone, so print what the guest console showed.
+          find "output/test-results/$TARGET" -path '*labgrid/console_main' -print0 |
+            while IFS= read -r -d '' console; do
+              echo "::group::Guest console tail: $console"
+              # Strip CSI (including colon-separated colours), OSC and DCS
+              # sequences; the guest emits systemd OSC/DCS context markers.
+              sed -E 's/\x1b\[[0-9;:?]*[ -\/]*[@-~]//g;
+                       s/\x1b\][^\x07\x1b]*(\x07|\x1b\\)//g;
+                       s/\x1bP[^\x1b]*\x1b\\//g' "$console" |
+                tr -d '\r' | tail -n 200
+              echo
+              echo '::endgroup::'
+              # The tail can start after the interesting event (a reboot loop
+              # pushes it out), so also list kernel panics and root-mount
+              # errors from the whole console, with their line numbers.
+              echo "::group::Kernel panics and root-mount errors: $console"
+              sed -E 's/\x1b\[[0-9;:?]*[ -\/]*[@-~]//g;
+                       s/\x1b\][^\x07\x1b]*(\x07|\x1b\\)//g;
+                       s/\x1bP[^\x1b]*\x1b\\//g' "$console" | tr -d '\r' |
+                grep -naE -A40 'EmonOS health: slot' | cut -c1-220 || true
+              sed -E 's/\x1b\[[0-9;:?]*[ -\/]*[@-~]//g;
+                       s/\x1b\][^\x07\x1b]*(\x07|\x1b\\)//g;
+                       s/\x1bP[^\x1b]*\x1b\\//g' "$console" | tr -d '\r' |
+                grep -naE 'Kernel panic|VFS: |not syncing|Unable to mount root|EmonOS health:|Booting Slot' || true
+              echo '::endgroup::'
+            done
+
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: test-results-${{ inputs.variant }}-${{ inputs.target }}-${{ github.sha }}
+          path: |
+            output/test-results/${{ inputs.target }}
+            output/test-state/**/cut-evidence.json
+          if-no-files-found: warn
+          retention-days: 14

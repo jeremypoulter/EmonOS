@@ -4,7 +4,7 @@ set -eu
 mountpoint -q /mnt/data
 mountpoint -q /var
 mkdir -p /var/empty /var/lib/docker /var/log /var/cache /var/tmp /var/spool \
-    /mnt/data/docker /mnt/data/emoncms/db /mnt/data/emoncms/phpfina \
+    /mnt/data/docker /mnt/data/containerd /mnt/data/emoncms/db /mnt/data/emoncms/phpfina \
     /mnt/data/emoncms/phptimeseries /mnt/data/redis /mnt/data/ssh
 chmod 1777 /var/tmp
 chmod 755 /var/empty
