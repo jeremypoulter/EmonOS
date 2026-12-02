@@ -1,0 +1,130 @@
+#!/bin/sh
+# RAUC custom bootloader backend for Raspberry Pi tryboot A/B (Pi 4 and 5).
+#
+# The firmware reads autoboot.txt from the first FAT partition:
+#
+#   [all]
+#   tryboot_a_b=1
+#   boot_partition=2        <- committed slot's boot partition
+#   [tryboot]
+#   boot_partition=3        <- boot partition used once after `reboot '0 tryboot'`
+#
+# A normal reboot always returns to the committed partition, so a trial slot
+# that panics, hangs (hardware watchdog) or is power-cycled falls back with no
+# counters. Committing a slot rewrites [all] boot_partition.
+#
+# RAUC calls: get-primary | set-primary <slot> | get-state <slot> |
+#             set-state <slot> good|bad | get-current
+#
+# EMONOS_BOOT_CONTROL is the directory holding autoboot.txt (default
+# /mnt/boot-control); EMONOS_CMDLINE overrides /proc/cmdline for tests.
+set -eu
+
+ctl=${EMONOS_BOOT_CONTROL:-/mnt/boot-control}
+cmdline=${EMONOS_CMDLINE:-/proc/cmdline}
+autoboot=$ctl/autoboot.txt
+pending=$ctl/emonos-pending
+slots='A B'
+
+part_of() {
+    case "$1" in
+        A) echo "${EMONOS_PART_A:-2}" ;;
+        B) echo "${EMONOS_PART_B:-3}" ;;
+        *) echo "unknown slot: $1" >&2; exit 1 ;;
+    esac
+}
+
+slot_of() {
+    for s in $slots; do
+        [ "$(part_of "$s")" = "$1" ] && { echo "$s"; return; }
+    done
+    echo "no slot for boot partition $1" >&2
+    exit 1
+}
+
+# Value of boot_partition= in a section ([all] or [tryboot]).
+section_part() {
+    awk -v want="[$1]" '
+        /^\[/ { cur = $0; next }
+        cur == want && /^boot_partition=/ { sub(/^boot_partition=/, ""); print; exit }
+    ' "$autoboot"
+}
+
+write_autoboot() { # <committed slot> <tryboot slot>
+    tmp=$autoboot.new
+    {
+        printf '[all]\ntryboot_a_b=1\nboot_partition=%s\n' "$(part_of "$1")"
+        printf '[tryboot]\nboot_partition=%s\n' "$(part_of "$2")"
+    } > "$tmp"
+    sync "$tmp"
+    mv -f "$tmp" "$autoboot"
+    sync "$ctl" 2> /dev/null || sync
+}
+
+committed() { slot_of "$(section_part all)"; }
+trial() { slot_of "$(section_part tryboot)"; }
+
+current() {
+    for word in $(cat "$cmdline"); do
+        case "$word" in rauc.slot=*) echo "${word#rauc.slot=}"; return ;; esac
+    done
+    echo 'rauc.slot= missing from the kernel command line' >&2
+    exit 1
+}
+
+bad_file() { echo "$ctl/emonos-bad-$1"; }
+
+case "${1:-}" in
+    get-primary)
+        if [ -e "$pending" ]; then trial; else committed; fi
+        ;;
+    set-primary)
+        slot=${2:?slot}
+        part_of "$slot" > /dev/null
+        if [ "$slot" = "$(committed)" ]; then
+            rm -f "$pending"
+            write_autoboot "$slot" "$slot"
+        else
+            # Trial boot: the next `reboot '0 tryboot'` starts $slot once.
+            write_autoboot "$(committed)" "$slot"
+            : > "$pending"
+        fi
+        sync
+        ;;
+    get-state)
+        slot=${2:?slot}
+        part_of "$slot" > /dev/null
+        if [ -e "$(bad_file "$slot")" ]; then echo bad; else echo good; fi
+        ;;
+    set-state)
+        slot=${2:?slot}
+        state=${3:?state}
+        part_of "$slot" > /dev/null
+        case "$state" in
+            good)
+                rm -f "$(bad_file "$slot")"
+                # A good trial slot that is the booted one becomes the commit.
+                if [ "$slot" = "$(current)" ] && [ "$slot" != "$(committed)" ]; then
+                    write_autoboot "$slot" "$slot"
+                    rm -f "$pending"
+                fi
+                ;;
+            bad)
+                : > "$(bad_file "$slot")"
+                if [ "$slot" = "$(trial)" ]; then
+                    write_autoboot "$(committed)" "$(committed)"
+                    rm -f "$pending"
+                fi
+                ;;
+            *) echo "unknown state: $state" >&2; exit 1 ;;
+        esac
+        sync
+        ;;
+    get-current)
+        current
+        ;;
+    *)
+        echo "usage: $0 get-primary|set-primary SLOT|get-state SLOT|set-state SLOT good|bad|get-current" >&2
+        exit 1
+        ;;
+esac
