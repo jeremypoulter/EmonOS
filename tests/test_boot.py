@@ -144,6 +144,26 @@ def test_boot_runtime(command, expected_architecture: str) -> None:
     assert "Hello from Docker!" in output
 
 
+def test_vm_clock_comes_from_kvm(command, target_name: str) -> None:
+    """Issue #103: the x86 VM keeps time with kvm-clock, not trapping emulated timers."""
+    if target_name != "x86-64-vm":
+        pytest.skip("only the x86 VM runs under a hypervisor")
+    hypervisor = command.run_check("systemd-detect-virt --vm || true")
+    if hypervisor != ["kvm"]:
+        pytest.skip(f"kvm-clock needs KVM acceleration, not {hypervisor}")
+    clocksource = "/sys/devices/system/clocksource/clocksource0"
+    available = command.run_check(f"cat {clocksource}/available_clocksource")[0].split()
+    current = command.run_check(f"cat {clocksource}/current_clocksource")[0]
+    kernel = command.run_check(
+        "journalctl -k -b --no-pager -o cat | grep -iE 'tsc|clocksource|kvm-clock|hpet' || true"
+    )
+    assert "kvm-clock" in available, [f"available: {available}", *kernel]
+    # Without kvm-clock a failed boot-time TSC calibration leaves the HPET or
+    # ACPI PM timer as the clocksource. Every clock read then traps to the
+    # hypervisor and the first boot can overrun the 300-second health window.
+    assert current in ("kvm-clock", "tsc"), [f"current: {current}", *kernel]
+
+
 @pytest.mark.timeout(1200)
 def test_app_stack(command, target_name: str) -> None:
     """T2, HC-1: first boot loads images and serves the emoncms application."""

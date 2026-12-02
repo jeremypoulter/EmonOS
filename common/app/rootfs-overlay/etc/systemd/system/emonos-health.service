@@ -16,7 +16,7 @@ ExecStart=/usr/libexec/emonos-health
 RemainAfterExit=yes
 # Backstop only; the script bounds itself. 3600 s for a factory first-boot
 # preload wait, plus the 300-second application window and 15 s of margin.
-TimeoutStartSec=3915
+TimeoutStartSec=3960
 
 [Install]
 WantedBy=multi-user.target
