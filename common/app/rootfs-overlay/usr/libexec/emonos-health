@@ -20,13 +20,20 @@ record() {
     # elapsed_seconds is the application window (bounded at 300 s);
     # preload_wait_seconds is the factory first-boot image-preload wait before it.
     elapsed=$(($(clock) - window_started))
-    jq -n --arg version "$version" --arg slot "$slot" --arg boot_id "$boot_id" \
+    # shellcheck disable=SC2016 # the single-quoted text is a jq program
+    json=$(timeout 5 jq -n --arg version "$version" --arg slot "$slot" --arg boot_id "$boot_id" \
         --arg outcome "$outcome" --arg reason "$reason" --argjson elapsed "$elapsed" \
         --argjson preload_wait "$((window_started - started))" \
         '{version:$version,slot:$slot,boot_id:$boot_id,outcome:$outcome,
-          elapsed_seconds:$elapsed,preload_wait_seconds:$preload_wait,reason:$reason}' > "$destination.tmp"
-    mv "$destination.tmp" "$destination"
-    sync
+          elapsed_seconds:$elapsed,preload_wait_seconds:$preload_wait,reason:$reason}') || return 1
+    # Explicit returns: set -e is off inside a function called with '|| true'.
+    # The open of the file on the data disk happens inside the bounded tee, not
+    # in this shell, so a stalled open cannot outlast TimeoutStartSec either.
+    printf '%s\n' "$json" | timeout 5 tee "$destination.tmp" > /dev/null || return 1
+    timeout 3 mv "$destination.tmp" "$destination" || return 1
+    # jq, tee, mv and sync are each bounded: a stalled data disk must not hold
+    # the script past TimeoutStartSec (5+5+3+5s here, then 3+4+4s of diagnostics).
+    timeout 5 sync || true
 }
 
 # Factory first boot only: the one-time image preload can take many minutes
@@ -76,7 +83,24 @@ while :; do
     sleep "$pause"
 done
 
-record "$directory/failures/$boot_id.json" failed
+# Also put the reason on the serial console: it is about to reboot the machine,
+# and console logs (including CI guest console tails) otherwise show a reboot
+# with no explanation. Only on failure, so normal boots stay quiet. Printed
+# before the record is written so a full or unwritable health directory
+# (which aborts under set -e) still leaves a diagnosis.
+echo "EmonOS health: slot $slot version $version failed after $(($(clock) - started))s: $reason" >/dev/console 2>/dev/null || true
+# Best effort on the failure path: a stalled disk must not stop the diagnostics
+# and the reboot below.
+record "$directory/failures/$boot_id.json" failed || true
 echo "EmonOS health: slot $slot version $version failed: $reason" >&2
+# Say why the application was not up: its unit state and recent journal, and
+# the container list. Bounded (3+4+4s, plus up to 18s for the record) and within the 60s that TimeoutStartSec=3960 leaves after
+# the worst case 3600s preload wait plus 300s window, so a wedged docker daemon
+# or journal cannot delay the reboot or cut off the record.
+{
+    echo "EmonOS health: emonos-app state: $(timeout 3 systemctl is-active emonos-app.service 2>&1)"
+    timeout 4 journalctl -u emonos-app.service -n 25 --no-pager 2>&1
+    timeout 4 docker ps -a --format 'container {{.Names}}: {{.Status}}' 2>&1
+} >/dev/console 2>&1 || true
 systemctl reboot
 exit 1
