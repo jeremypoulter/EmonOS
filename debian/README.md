@@ -33,4 +33,3 @@ which 1.13 rejects and both versions infer from the `.img` file names.
 - The kernel slot carries an initrd (squashfs is a module). `panic=10` is set
   on the kernel command line, so both a kernel panic and an unbootable slot
   (initramfs-tools honours `panic=`) reboot and the bootloader can fall back.
-
