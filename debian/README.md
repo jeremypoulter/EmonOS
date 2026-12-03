@@ -7,7 +7,9 @@ OTA scripts and genimage recipes. The recipe started from ramcq's mkosi gist.
 ## Pinned sources
 
 - **Debian packages** come from `snapshot.debian.org` at `DEBIAN_SNAPSHOT`
-  (set in `build.sh` and the builder image; keep the two equal).
+  (set in `build.sh` and the builder image; keep the two equal). This covers
+  `trixie`, `trixie-updates` and `trixie-security`. `build.sh` writes the
+  sources itself, because mkosi's `--mirror` leaves `trixie-security` live.
 - **Docker** comes from Docker's own apt repository, which has no snapshots.
   The signing key is checked against a pinned fingerprint, and `docker-ce`,
   `docker-ce-cli` and `docker-compose-plugin` are pinned to exact versions in
@@ -19,25 +21,15 @@ OTA scripts and genimage recipes. The recipe started from ramcq's mkosi gist.
 
 ## RAUC 1.13
 
-Debian trixie ships RAUC 1.13, but the shared manifest asks for a newer RAUC
-(`min-rauc-version`) and a `type=raw` slot. `build.sh` therefore builds the
-bundle from a *copy* of the manifest with those two lines removed. The shared
-manifest and the Buildroot variant are unchanged. When Debian ships a RAUC that
-meets the manifest, delete that step.
+Debian trixie ships RAUC 1.13. The shared manifest works with it and with
+Buildroot's 1.15: it doesn't set `min-rauc-version`, and leaves out `type=raw`,
+which 1.13 rejects and both versions infer from the `.img` file names.
 
 ## Differences from Buildroot
 
 - RAUC compatible string is `emonos-debian-<board>`, so bundles cannot cross.
 - `/var` is a tmpfs, so `/var/lib/docker` and `/var/lib/containerd` are bind
   mounted from the data partition, and `DOCKER_HOST` points at `/run/docker.sock`.
-- The kernel slot carries an initrd (squashfs is a module). An unbootable slot
-  panics and reboots from the initrd, and `panic=10` is set for kernel panics,
-  so the bootloader can fall back.
-
-## Known gaps
-
-- `mkosi --mirror` (25.3) moves only the main and updates archives to the
-  snapshot. The security archive still uses the live URL, so two builds from
-  the same snapshot can differ in security-fixed packages. Fixing it needs
-  either a snapshot of `debian-security` wired in through mkosi, or a local
-  mirror; it belongs with the offline-build work.
+- The kernel slot carries an initrd (squashfs is a module). `panic=10` is set
+  on the kernel command line, so both a kernel panic and an unbootable slot
+  (initramfs-tools honours `panic=`) reboot and the bootloader can fall back.

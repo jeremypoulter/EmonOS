@@ -20,8 +20,9 @@ work=$out/work
 root=$work/rootfs
 board=x86-64-vm
 
-# Debian main and security come from snapshot.debian.org, and Docker's key is
-# pinned by fingerprint. Keep DEBIAN_SNAPSHOT equal to the builder image's.
+# Debian trixie, trixie-updates and trixie-security all come from
+# snapshot.debian.org, and Docker's key is pinned by fingerprint. Keep
+# DEBIAN_SNAPSHOT equal to the builder image's.
 snapshot=${DEBIAN_SNAPSHOT:-20261120T000000Z}
 docker_key_fpr=9DC858229FC7DD38854AE2D88D81803C0EBFCD88
 
@@ -52,18 +53,33 @@ printf '%s\n' 'Types: deb' 'URIs: https://download.docker.com/linux/debian' \
     'Signed-By: /usr/share/keyrings/docker.gpg' \
     > "$sandbox/etc/apt/sources.list.d/docker.sources"
 
+# Debian's repositories, pinned to the snapshot. mkosi's --mirror only covers
+# trixie and trixie-updates: it always takes trixie-security live from
+# security.debian.org. When the sandbox tree has an mkosi.sources, mkosi uses
+# it instead of writing its own.
+keyring=/usr/share/keyrings/debian-archive-keyring.gpg
+printf '%s\n' 'Types: deb' \
+    "URIs: https://snapshot.debian.org/archive/debian/$snapshot" \
+    'Suites: trixie trixie-updates' 'Components: main' "Signed-By: $keyring" '' \
+    'Types: deb' \
+    "URIs: https://snapshot.debian.org/archive/debian-security/$snapshot" \
+    'Suites: trixie-security' 'Components: main' "Signed-By: $keyring" \
+    > "$sandbox/etc/apt/sources.list.d/mkosi.sources"
+
+# Modules the initrd needs to mount a slot: squashfs plus the virtio disks the
+# VM uses, and the common SATA, NVMe, USB and SD controllers so the same image
+# also finds its disk on x86 hardware.
+initrd_modules=squashfs,virtio_pci,virtio_blk,virtio_scsi,ahci,nvme,sd_mod,usb-storage,uas,xhci_pci,mmc_block,sdhci_pci
+
 # 1. Debian packages -> root directory. mkosi writes the kernel next to it as
 # rootfs.vmlinuz, and mkosi.postinst.chroot leaves an initrd in /usr/lib/emonos.
 mkosi -C "$here" --architecture=x86-64 --output-dir="$work" \
-    --mirror="https://snapshot.debian.org/archive/debian/$snapshot" \
     --sandbox-tree="$sandbox" --force \
-    --environment=EMONOS_INITRD_MODULES=squashfs,virtio_pci,virtio_blk build
+    --environment=EMONOS_INITRD_MODULES=$initrd_modules build
 
-# Record what was installed, so the Docker repository's floating packages
-# (containerd.io) can be pinned in mkosi.conf from a known-good build.
-mkdir -p "$images"
-dpkg-query --admindir="$root/var/lib/dpkg" -W -f='${Package}=${Version}\n' \
-    > "$images/packages.txt"
+# Record what was installed. mkosi.postinst.chroot writes the list, because
+# mkosi deletes the dpkg database before this point.
+cp "$root/usr/lib/emonos/packages.txt" "$images/packages.txt"
 
 # 2. Shared overlay and hooks, as Buildroot's post-build step applies them.
 cp -a --remove-destination "$common/app/rootfs-overlay/." \
@@ -100,14 +116,9 @@ test "$(wc -c < "$images/rootfs.squashfs")" -lt $((512 * 1024 * 1024))
 cp "$images/rootfs.squashfs" "$images/system.img"
 truncate -s 512M "$images/system.img"
 
-# 5. Signed RAUC bundle. Debian trixie ships RAUC 1.13, which rejects the
-# manifest's min-rauc-version=1.15 guard and explicit type=raw (1.13 infers
-# raw from .img). The device runs the same 1.13, so drop both from a copy.
-# Revisit when Debian ships RAUC 1.15 (forky) or a backport is used.
-cp -a "$common/ota" "$work/ota"
-sed -i -e '/^min-rauc-version=/d' -e '/^type=raw/d' "$work/ota/manifest.raucm.in"
+# 5. Signed RAUC bundle.
 HOST_DIR=/usr TARGET_DIR=$root BUILD_DIR=$work BINARIES_DIR=$images \
-    "$work/ota/bundle.sh" "$board"
+    "$common/ota/bundle.sh" "$board"
 
 # 6. Boot partition: Debian's GRUB with EmonOS's module list and A/B script,
 # plus an initrd line per slot.

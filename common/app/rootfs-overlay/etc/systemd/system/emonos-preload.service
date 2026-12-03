@@ -11,7 +11,8 @@ Type=oneshot
 # Imager and dd never discard, so a reused card otherwise erases while it
 # writes. On the bench Pi this cut the load from 352 s to 164 s; the trim
 # itself took 2.6 s (#97). '-' ignores a card or adapter without discard.
-ExecStartPre=-/bin/sh -c 'test -e /mnt/data/.preload.done || /usr/bin/fstrim -v /mnt/data'
+# fstrim is found on PATH: Buildroot installs it in /usr/bin, Debian in /usr/sbin.
+ExecStartPre=-/bin/sh -c 'test -e /mnt/data/.preload.done || fstrim -v /mnt/data'
 ExecStart=/usr/libexec/emonos-preload
 RemainAfterExit=yes
 # On a factory first boot emonos-health waits up to 3600 s for this unit's
