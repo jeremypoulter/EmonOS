@@ -75,7 +75,13 @@ run_x86_64_vm: emonos_x86_64_vm
 clean_x86_64_vm:
 ifeq ($(VARIANT),debian)
 	@# The Debian build keeps its intermediate files, not a Buildroot tree, here.
-	find "$(X86_OUTPUT)/work" -delete 2>/dev/null || true
+	@# They are root-owned, so delete them from inside the builder, using the
+	@# same normalized path as the build mount. A missing directory is fine.
+	@if [ -e "$(abspath $(X86_OUTPUT))/work" ]; then \
+	    docker build --tag $(DEBIAN_BUILDER) $(CURDIR)/ci/builder -f $(CURDIR)/ci/builder/debian.Dockerfile && \
+	    docker run --rm --volume "$(abspath $(X86_OUTPUT))":/out $(DEBIAN_BUILDER) \
+	        find /out/work -delete; \
+	fi
 else
 	$(MAKE) -C $(BUILDROOT_DIR) O=$(X86_OUTPUT) clean
 endif
