@@ -153,6 +153,7 @@ case "$*" in 'is-active emonos-preload.service') echo "$PRELOAD_STATE" ;; esac
         "/mnt/data/.preload.done": marker,
         "/usr/libexec/emonos-health-probe": probe,
         "/run/emonos-health-probe.log": tmp_path / "probe.log",
+        "/run/emonos-slot-state": tmp_path / "slot-state",
     }.items():
         assert source in text, source
         text = text.replace(source, str(destination))
@@ -166,7 +167,7 @@ case "$*" in 'is-active emonos-preload.service') echo "$PRELOAD_STATE" ;; esac
 
 
 @pytest.mark.parametrize("probe_ok,mark_ok,outcome,elapsed", [
-    (True, True, "good", 0), (True, False, "failed", 0),
+    (True, True, "good", 0), (True, False, "failed", 300),
     (False, True, "failed", 300),
 ])
 def test_monitor_commit_failure_and_monotonic_deadline(tmp_path, probe_ok, mark_ok, outcome, elapsed):
@@ -185,7 +186,9 @@ def test_monitor_commit_failure_and_monotonic_deadline(tmp_path, probe_ok, mark_
     # With the preload marker present the monitor never waits on the preload.
     assert "is-active emonos-preload" not in commands
     if probe_ok and not mark_ok:
-        assert record["reason"] == "RAUC mark-good failed"
+        assert record["reason"].startswith("RAUC mark-good failed")
+    state = (tmp_path / "slot-state").read_text().strip()
+    assert state == ("committed" if outcome == "good" else "pending")
     # Failures put their reason, then the diagnostics, on the console; healthy
     # boots stay quiet.
     console = tmp_path / "console"

@@ -13,6 +13,11 @@ chmod 700 "$directory" "$directory/failures"
 reason='application did not become healthy'
 probe_log=/run/emonos-health-probe.log
 preload_done=/mnt/data/.preload.done
+# Read by the RAUC install-check hook: while this says "pending" the booted slot
+# is an uncommitted trial and installs are refused, because RAUC would mark the
+# only known-good slot bad and a power cut would leave nothing bootable.
+state_file=/run/emonos-slot-state
+printf 'pending\n' > "$state_file"
 
 record() {
     destination=$1
@@ -67,12 +72,20 @@ while :; do
         [ "$remaining" -gt 0 ] || break
         if timeout "$remaining" rauc status mark-good >"$probe_log" 2>&1; then
             reason='authenticated application checks passed; slot marked good'
+            printf 'committed\n' > "$state_file"
             record "$directory/last-good.json" good
             echo "EmonOS health: committed slot $slot version $version"
             exit 0
         fi
-        reason='RAUC mark-good failed'
-        break
+        # Often transient (RAUC busy or restarting): retry within the window
+        # and report the real cause rather than a generic failure.
+        reason="RAUC mark-good failed: $(tail -1 "$probe_log" | cut -c1-200)"
+        remaining=$((deadline - $(clock)))
+        [ "$remaining" -gt 0 ] || break
+        pause=5
+        [ "$remaining" -ge "$pause" ] || pause=$remaining
+        sleep "$pause"
+        continue
     fi
     reason=$(tail -1 "$probe_log" | cut -c1-240)
     [ -n "$reason" ] || reason='health probe timed out'

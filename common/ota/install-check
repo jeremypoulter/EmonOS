@@ -6,3 +6,11 @@ if [ -z "${RAUC_SYSTEM_COMPATIBLE:-}" ] || \
     echo 'Bundle is not compatible with this EmonOS board' >&2
     exit 10
 fi
+# Refuse to install while the booted slot is an uncommitted trial. RAUC marks
+# the target (the old, still-good slot) bad before writing, so a power cut
+# during this window would leave no bootable slot. A missing state file means
+# an older system without the commit tracker, which is allowed.
+if [ "$(cat /run/emonos-slot-state 2>/dev/null || true)" = pending ]; then
+    echo 'Update pending commit: the running slot has not been marked good yet; retry once the health check has passed' >&2
+    exit 11
+fi

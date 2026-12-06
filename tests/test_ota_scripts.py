@@ -131,3 +131,21 @@ def test_install_check_rejects_mismatch(system, bundle, expected):
         env={**os.environ, "RAUC_SYSTEM_COMPATIBLE": system, "RAUC_MF_COMPATIBLE": bundle},
     )
     assert result.returncode == expected
+
+
+@pytest.mark.parametrize("state,expected", [("pending", 11), ("committed", 0), (None, 0)])
+def test_install_check_blocks_uncommitted_trial(tmp_path, state, expected):
+    # The hook reads /run/emonos-slot-state; run a copy pointed at a temp file.
+    script = tmp_path / "install-check"
+    script.write_text((OTA / "install-check").read_text().replace(
+        "/run/emonos-slot-state", str(tmp_path / "state")))
+    script.chmod(0o755)
+    if state:
+        (tmp_path / "state").write_text(state + "\n")
+    result = subprocess.run(
+        [str(script), "install-check"], capture_output=True, text=True,
+        env={**os.environ, "RAUC_SYSTEM_COMPATIBLE": "x", "RAUC_MF_COMPATIBLE": "x"},
+    )
+    assert result.returncode == expected
+    if expected:
+        assert "pending commit" in result.stderr
