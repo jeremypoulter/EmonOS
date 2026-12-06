@@ -21,7 +21,7 @@ targets:
         display: fb-headless
         nic: "user,model=virtio-net-pci"
       ShellDriver:
-        prompt: "# "
+        prompt: "\\S*# "
         login_prompt: "emonos login: "
         username: root
         login_timeout: 300

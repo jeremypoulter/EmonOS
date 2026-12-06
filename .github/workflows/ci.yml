@@ -5,11 +5,6 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
-    inputs:
-      upload_images:
-        description: Upload the raw ~7 GiB target disk images as artifacts (opt-in)
-        type: boolean
-        default: false
 
 permissions:
   contents: read
@@ -78,383 +73,55 @@ jobs:
         # intentionally unavailable. git show checks this commit directly.
         run: git show --check --format= HEAD
 
-  build:
-    name: Build ${{ matrix.target }}${{ matrix.test && ' and test' || '' }}
+  build-buildroot-x86-64-vm:
+    name: Build buildroot x86-64-vm
     needs: lint
-    runs-on: ubuntu-24.04
-    strategy:
-      fail-fast: false
-      # Exactly the two supported targets, each on its own hosted runner.
-      max-parallel: 2
-      matrix:
-        include:
-          - target: x86-64-vm
-            make_target: emonos_x86_64_vm
-            test: true
-          - target: rpi4
-            make_target: emonos_rpi4
-            test: false
-    # A cold Buildroot build took about 94 minutes on a standard hosted runner.
-    timeout-minutes: 180
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          submodules: true
+    uses: ./.github/workflows/build-buildroot.yml
+    with:
+      target: x86-64-vm
+      fixtures: true
 
-      - name: Check disk space for the Buildroot build
-        run: |
-          # This is an ephemeral GitHub-hosted runner. None of these SDKs are
-          # needed for Buildroot; keep setup-python's toolcache intact.
-          sudo rm -rf -- /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup
-          df -h . "$RUNNER_TEMP" /var/lib/docker
-          # One target's output is about 28 GiB; the builder image, download
-          # cache and ccache add several GiB more. Fail before any build work.
-          required=$((40 * 1024 * 1024 * 1024))
-          available=$(df --output=avail -B1 . | tail -1)
-          if test "$available" -lt "$required"; then
-            echo "EmonOS needs at least 40 GiB free for a clean ${{ matrix.target }} build;" \
-              "only $((available / 1024 / 1024 / 1024)) GiB is available." >&2
-            exit 1
-          fi
+  # The Pi is built but not tested here, so no test job depends on it.
+  build-buildroot-rpi4:
+    name: Build buildroot rpi4
+    needs: lint
+    uses: ./.github/workflows/build-buildroot.yml
+    with:
+      target: rpi4
+      fixtures: false
 
-      - name: Derive Buildroot cache keys
-        id: keys
-        run: |
-          echo "buildroot=$(git -C buildroot rev-parse HEAD)" >> "$GITHUB_OUTPUT"
-          echo "CACHE_ROOT=$RUNNER_TEMP/emonos-cache" >> "$GITHUB_ENV"
+  # Debian has no rpi4 image yet; add it to this matrix when it exists.
+  build-debian-x86-64-vm:
+    name: Build debian x86-64-vm
+    needs: lint
+    uses: ./.github/workflows/build-debian.yml
+    with:
+      target: x86-64-vm
+      fixtures: true
 
-      - name: Restore Buildroot downloads
-        id: downloads
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ runner.temp }}/emonos-cache/dl
-          key: buildroot-dl-${{ runner.os }}-${{ steps.keys.outputs.buildroot }}
+  # The same test workflow runs against every variant, and each test depends
+  # only on its own image build. The Pi is built but not tested here: its tests
+  # need the bench. To test a live Pi, add a job below that calls test.yml with
+  # variant, mode: hardware, runs_on set to the bench runner's labels,
+  # target: rpi4 and pi_serial. test.yml runs the caller's revision and scripts
+  # on that runner, so guard the job with a trusted event (never pull_request)
+  # and use a runner group that does not accept pull request workflows.
+  test-buildroot:
+    name: Test buildroot x86-64-vm
+    needs: build-buildroot-x86-64-vm
+    uses: ./.github/workflows/test.yml
+    with:
+      variant: buildroot
+      target: x86-64-vm
+      mode: vm
+      update_tests: true
 
-      - name: Restore ${{ matrix.target }} compiler objects
-        id: ccache
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ runner.temp }}/emonos-cache/ccache/${{ matrix.target }}
-          key: ccache-${{ runner.os }}-${{ matrix.target }}-${{ steps.keys.outputs.buildroot }}-${{ hashFiles(format('buildroot-external/configs/{0}_defconfig', matrix.make_target), 'buildroot-external/board/**', 'ci/builder/Dockerfile', 'Makefile') }}
-          restore-keys: |
-            ccache-${{ runner.os }}-${{ matrix.target }}-${{ steps.keys.outputs.buildroot }}-
-
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-
-      - name: Build pinned host builder image
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
-        with:
-          context: ci/builder
-          load: true
-          tags: emonos-builder:ci
-          # Separate GHA cache scopes keep the two target jobs from writing the
-          # same cache entries concurrently.
-          cache-from: type=gha,scope=builder-${{ matrix.target }}
-          cache-to: type=gha,mode=max,scope=builder-${{ matrix.target }}
-
-      - name: Set up Python
-        if: matrix.test
-        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: '3.14.7'
-
-      - name: Install QEMU test dependencies
-        if: matrix.test
-        run: |
-          sudo apt-get update
-          sudo apt-get install --yes qemu-system-x86 ovmf jq strace
-          python -m pip install --requirement tests/requirements.txt
-
-      - name: Enable KVM acceleration if the runner offers it
-        id: kvm
-        if: matrix.test
-        run: |
-          # Standard hosted runners expose /dev/kvm (nested virtualization) but
-          # restrict it to the kvm group. Relax it for this ephemeral runner,
-          # then prove QEMU can really initialise KVM before relying on it.
-          accel=tcg
-          if test -c /dev/kvm; then
-            echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
-              | sudo tee /etc/udev/rules.d/99-kvm4all.rules > /dev/null
-            sudo udevadm control --reload-rules
-            sudo udevadm trigger --name-match=kvm
-            if echo quit | qemu-system-x86_64 -accel kvm -machine q35 -cpu host -m 256 \
-                -display none -nodefaults -S -monitor stdio > /dev/null 2>&1; then
-              accel=kvm
-            fi
-          fi
-          if test "$accel" = tcg; then
-            echo '::warning::KVM is unavailable; falling back to slow TCG emulation.'
-          fi
-          echo "accel=$accel" >> "$GITHUB_OUTPUT"
-
-      - name: Test QEMU launcher on a clean runner
-        if: matrix.test
-        run: python -m pytest -q tests/test_qemu_launcher.py tests/test_docker_archive.py tests/test_ota_scripts.py tests/test_flash_script.py tests/test_health.py tests/test_preload.py tests/test_ci_evidence.py
-
-      - name: Create ephemeral PoC signing credentials
-        run: make rauc_dev_keys
-
-      - name: Build ${{ matrix.target }} image
-        env:
-          EMONOS_CCACHE_MAXSIZE: 2G
-        run: |
-          rm -f "$CACHE_ROOT/ccache/${{ matrix.target }}/statslog"
-          ci/builder/run.sh emonos-builder:ci \
-            "$CACHE_ROOT/dl" "$CACHE_ROOT/ccache/${{ matrix.target }}" \
-            make ${{ matrix.make_target }}
-
-      - name: Verify deterministic image assembly
-        env:
-          EMONOS_CCACHE_MAXSIZE: 2G
-        run: |
-          image='output/${{ matrix.target }}/images/emonos-${{ matrix.target }}.img'
-          before=$(sha256sum "$image" | cut -d' ' -f1)
-          ci/builder/run.sh emonos-builder:ci \
-            "$CACHE_ROOT/dl" "$CACHE_ROOT/ccache/${{ matrix.target }}" \
-            make ${{ matrix.make_target }}
-          after=$(sha256sum "$image" | cut -d' ' -f1)
-          printf 'initial=%s\nrebuilt=%s\n' "$before" "$after" > image-reproducibility.txt
-          test "$before" = "$after"
-
-      - name: Validate Pi redundant boot-state image and bundle
-        if: matrix.target == 'rpi4'
-        run: python3 tests/check_rpi4_image.py
-
-      - name: Record ccache statistics
-        if: ${{ !cancelled() }}
-        env:
-          EMONOS_CCACHE_MAXSIZE: 2G
-        run: |
-          {
-            echo '### ccache: ${{ matrix.target }}'
-            echo '```'
-            ci/builder/run.sh emonos-builder:ci \
-              "$CACHE_ROOT/dl" "$CACHE_ROOT/ccache/${{ matrix.target }}" \
-              sh -c 'output/${{ matrix.target }}/host/bin/ccache --show-log-stats && output/${{ matrix.target }}/host/bin/ccache --show-stats' \
-              || echo 'ccache statistics unavailable'
-            echo '```'
-          } >> "$GITHUB_STEP_SUMMARY"
-          # The per-run log is only for the summary; do not store it in the cache.
-          rm -f "$CACHE_ROOT/ccache/${{ matrix.target }}/statslog"
-
-      - name: Save Buildroot downloads
-        if: ${{ !cancelled() && steps.downloads.outputs.cache-hit != 'true' }}
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ runner.temp }}/emonos-cache/dl
-          key: buildroot-dl-${{ runner.os }}-${{ steps.keys.outputs.buildroot }}
-
-      - name: Save ${{ matrix.target }} compiler objects
-        if: ${{ !cancelled() && steps.ccache.outputs.cache-hit != 'true' }}
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ runner.temp }}/emonos-cache/ccache/${{ matrix.target }}
-          key: ${{ steps.ccache.outputs.cache-primary-key }}
-
-      - name: Record runner capabilities
-        if: matrix.test
-        run: |
-          {
-            echo '### Runner: x86-64-vm test'
-            echo '```'
-            echo "vCPUs: $(nproc)"
-            lscpu | sed -n 's/^Model name: *//p'
-            free -m | sed -n '2p'
-            if test -c /dev/kvm; then echo '/dev/kvm: present'; else echo '/dev/kvm: absent'; fi
-            echo "guest acceleration: ${{ steps.kvm.outputs.accel }}"
-            echo '```'
-          } >> "$GITHUB_STEP_SUMMARY"
-
-      - name: Test x86-64 VM (${{ steps.kvm.outputs.accel == 'kvm' && 'KVM' || 'TCG fallback' }})
-        if: matrix.test
-        env:
-          # KVM runs the guest at near-native speed. If the runner cannot offer
-          # it, fall back to portable TCG emulation; first boot is then close
-          # to the shipped 300-second health deadline. Either way the guest
-          # gets all runner vCPUs.
-          EMONOS_QEMU_CPU: ${{ steps.kvm.outputs.accel == 'kvm' && 'host' || 'max' }}
-          EMONOS_QEMU_EXTRA_ARGS: ${{ steps.kvm.outputs.accel == 'kvm' && '-accel kvm -smp 4' || '-accel tcg,thread=multi -smp 4' }}
-          EMONOS_QEMU_DISABLE_IO_URING: '1'
-          EMONOS_QEMU_MIN_AVAILABLE_MB: '4096'
-          # The launcher boots every test from a temporary qcow2 overlay, so the
-          # source image is never written.
-          EMONOS_QEMU_RAUC_BUNDLE: ${{ github.workspace }}/output/x86-64-vm/images/emonos-x86-64-vm.raucb
-          EMONOS_RUN_REBOOT_TEST: '1'
-        run: |
-          report=output/test-results/x86-64-vm
-          mkdir -p "$report"
-          # Flush the build's dirty pages so they do not compete with the guest's I/O.
-          sync
-          # Record host CPU steal, I/O wait and pressure while the guest runs, so a
-          # slow first boot can be attributed to the runner rather than guessed at.
-          vmstat -t -w 5 > "$report/host-vmstat.txt" 2>&1 &
-          vmstat_pid=$!
-          { while sleep 5; do date -u +%T; cat /proc/pressure/cpu /proc/pressure/io; done; } \
-            > "$report/host-pressure.txt" 2>&1 &
-          pressure_pid=$!
-          trap 'kill "$vmstat_pid" "$pressure_pid" 2> /dev/null || true' EXIT
-          tests/run.sh x86-64-vm -q
-
-      - name: Summarize guest reboots
-        if: ${{ !cancelled() && matrix.test }}
-        run: |
-          console='output/test-results/x86-64-vm/labgrid/console_main'
-          test -f "$console" || exit 0
-          clean=$(mktemp)
-          sed 's/\x1b\[[0-9;?]*[A-Za-z]//g' "$console" | tr -d '\r' > "$clean"
-          {
-            echo '### Guest console: x86-64-vm'
-            echo '```'
-            echo "Guest boots (Booting Slot A): $(grep -c 'Booting Slot A' "$clean" || true)"
-            echo "Orderly restarts: $(grep -c 'reboot: Restarting system' "$clean" || true)"
-            echo "Health-monitor shutdowns: $(grep -c 'Stopped EmonOS bounded application health' "$clean" || true)"
-            echo 'One orderly restart is expected (test_feed_survives_reboot). Any'
-            echo 'health-monitor shutdown means the app missed the 300-second deadline.'
-            echo '```'
-          } >> "$GITHUB_STEP_SUMMARY"
-
-      - name: Build x86 A/B update fixtures
-        if: matrix.test
-        env:
-          EMONOS_CCACHE_MAXSIZE: 2G
-        run: |
-          mkdir -p output/wp7
-          cp --reflink=auto --sparse=always \
-            output/x86-64-vm/images/emonos-x86-64-vm.img output/wp7/x86-v1.img
-          cp output/x86-64-vm/images/emonos-x86-64-vm.raucb output/wp7/x86-v1.raucb
-          cp output/x86-64-vm/images/emonos-x86-64-vm.raucb.sha256 output/wp7/x86-v1.raucb.sha256
-          ci/builder/run.sh emonos-builder:ci \
-            "$CACHE_ROOT/dl" "$CACHE_ROOT/ccache/x86-64-vm" \
-            env EMONOS_VERSION=0.2.0 EMONOS_APP_FAULT=none make emonos_x86_64_vm
-          cp output/x86-64-vm/images/emonos-x86-64-vm.raucb output/wp7/x86-v2.raucb
-          ci/builder/run.sh emonos-builder:ci \
-            "$CACHE_ROOT/dl" "$CACHE_ROOT/ccache/x86-64-vm" \
-            env EMONOS_VERSION=0.2.0-broken EMONOS_APP_FAULT=fail-start make emonos_x86_64_vm
-          cp output/x86-64-vm/images/emonos-x86-64-vm.raucb output/wp7/x86-v2-broken.raucb
-
-      - name: Test healthy update, autonomous rollback and interrupted install
-        if: matrix.test
-        env:
-          EMONOS_QEMU_BASE_DISK: ${{ github.workspace }}/output/wp7/x86-v1.img
-          EMONOS_QEMU_CPU: ${{ steps.kvm.outputs.accel == 'kvm' && 'host' || 'max' }}
-          EMONOS_QEMU_EXTRA_ARGS: ${{ steps.kvm.outputs.accel == 'kvm' && '-accel kvm -smp 4' || '-accel tcg,thread=multi -smp 4' }}
-          EMONOS_QEMU_DISABLE_IO_URING: '1'
-          EMONOS_QEMU_MIN_AVAILABLE_MB: '4096'
-        run: |
-          healthy="$GITHUB_WORKSPACE/output/wp7/x86-v2.raucb"
-          broken="$GITHUB_WORKSPACE/output/wp7/x86-v2-broken.raucb"
-          EMONOS_QEMU_RAUC_BUNDLE="$healthy" \
-          EMONOS_WP7_BUNDLE_HOST="$healthy" \
-          EMONOS_RUN_COMMIT_TEST=1 \
-          EMONOS_TEST_REPORT_DIR=output/test-results/x86-64-vm/wp7-commit \
-            tests/run.sh x86-64-vm -q -k healthy_update_commits_and_reboots
-          EMONOS_QEMU_RAUC_BUNDLE="$broken" \
-          EMONOS_WP7_BUNDLE_HOST="$broken" \
-          EMONOS_RUN_ROLLBACK_TEST=1 \
-          EMONOS_TEST_REPORT_DIR=output/test-results/x86-64-vm/wp7-rollback \
-            tests/run.sh x86-64-vm -q -k broken_update_rolls_back_autonomously
-          EMONOS_QEMU_RAUC_BUNDLE="$healthy" \
-          EMONOS_WP7_BUNDLE_HOST="$healthy" \
-          EMONOS_RUN_POWER_CUT_TEST=1 \
-          EMONOS_TEST_REPORT_DIR=output/test-results/x86-64-vm/wp7-power-cut \
-            tests/run.sh x86-64-vm -q -k interrupted_install_keeps_active_slot
-
-      - name: Show guest console tail after update-test failures
-        if: ${{ failure() && matrix.test }}
-        run: |
-          # The login-prompt timeouts in this step are hard to diagnose from
-          # the pytest output alone, so print what the guest console showed.
-          find output/test-results/x86-64-vm -path '*labgrid/console_main' -print0 |
-            while IFS= read -r -d '' console; do
-              echo "::group::Guest console tail: $console"
-              # Strip CSI (including colon-separated colours), OSC and DCS
-              # sequences; the guest emits systemd OSC/DCS context markers.
-              sed -E 's/\x1b\[[0-9;:?]*[ -\/]*[@-~]//g;
-                       s/\x1b\][^\x07\x1b]*(\x07|\x1b\\)//g;
-                       s/\x1bP[^\x1b]*\x1b\\//g' "$console" |
-                tr -d '\r' | tail -n 200
-              echo
-              echo '::endgroup::'
-              # The tail can start after the interesting event (a reboot loop
-              # pushes it out), so also list kernel panics and root-mount
-              # errors from the whole console, with their line numbers.
-              echo "::group::Kernel panics and root-mount errors: $console"
-              sed -E 's/\x1b\[[0-9;:?]*[ -\/]*[@-~]//g;
-                       s/\x1b\][^\x07\x1b]*(\x07|\x1b\\)//g;
-                       s/\x1bP[^\x1b]*\x1b\\//g' "$console" | tr -d '\r' |
-                grep -naE -A40 'EmonOS health: slot' | cut -c1-220 || true
-              sed -E 's/\x1b\[[0-9;:?]*[ -\/]*[@-~]//g;
-                       s/\x1b\][^\x07\x1b]*(\x07|\x1b\\)//g;
-                       s/\x1bP[^\x1b]*\x1b\\//g' "$console" | tr -d '\r' |
-                grep -naE 'Kernel panic|VFS: |not syncing|Unable to mount root|EmonOS health:|Booting Slot' || true
-              echo '::endgroup::'
-            done
-
-      - name: Restore factory x86 artifacts for build evidence
-        if: ${{ always() && matrix.test }}
-        run: |
-          if test -f output/wp7/x86-v1.img; then
-            cp --reflink=auto --sparse=always output/wp7/x86-v1.img \
-              output/x86-64-vm/images/emonos-x86-64-vm.img
-          fi
-          if test -f output/wp7/x86-v1.raucb; then
-            cp output/wp7/x86-v1.raucb output/x86-64-vm/images/emonos-x86-64-vm.raucb
-          fi
-          if test -f output/wp7/x86-v1.raucb.sha256; then
-            cp output/wp7/x86-v1.raucb.sha256 \
-              output/x86-64-vm/images/emonos-x86-64-vm.raucb.sha256
-          fi
-
-      - name: Record build evidence
-        if: always()
-        run: |
-          mkdir -p ci-artifacts
-          image='output/${{ matrix.target }}/images/emonos-${{ matrix.target }}.img'
-          if test -f "$image"; then
-            sha256sum "$image" > ci-artifacts/image.sha256
-            sfdisk -d "$image" > ci-artifacts/partitions.sfdisk
-          fi
-          if test -f 'output/${{ matrix.target }}/.config'; then
-            cp 'output/${{ matrix.target }}/.config' ci-artifacts/buildroot.config
-          fi
-          if test -f image-reproducibility.txt; then
-            cp image-reproducibility.txt ci-artifacts/image-reproducibility.txt
-          fi
-          if test -d 'output/test-results/${{ matrix.target }}'; then
-            mkdir -p ci-artifacts/test-results
-            cp -a 'output/test-results/${{ matrix.target }}/.' ci-artifacts/test-results/
-          fi
-          if test -d output/test-state; then
-            find output/test-state -type f -name cut-evidence.json -print0 |
-              while IFS= read -r -d '' evidence; do
-                mkdir -p ci-artifacts/test-state
-                cp "$evidence" ci-artifacts/test-state/"$(basename "$(dirname "$evidence")").json"
-              done
-          fi
-          bundle='output/${{ matrix.target }}/images/emonos-${{ matrix.target }}.raucb'
-          if test -f "$bundle"; then
-            sha256sum "$bundle" > ci-artifacts/bundle.sha256
-            'output/${{ matrix.target }}/host/bin/rauc' \
-              --keyring='output/${{ matrix.target }}/target/etc/rauc/keyring.pem' \
-              info --output-format=json "$bundle" > ci-artifacts/bundle-info.json
-          fi
-
-      - name: Upload build evidence
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: ${{ matrix.target }}-${{ github.sha }}
-          path: ci-artifacts/
-          if-no-files-found: warn
-          retention-days: 14
-
-      - name: Upload raw disk image (opt-in)
-        if: inputs.upload_images
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: ${{ matrix.target }}-image-${{ github.sha }}
-          path: output/${{ matrix.target }}/images/emonos-${{ matrix.target }}.img
-          if-no-files-found: error
-          retention-days: 3
+  test-debian:
+    name: Test debian x86-64-vm
+    needs: build-debian-x86-64-vm
+    uses: ./.github/workflows/test.yml
+    with:
+      variant: debian
+      target: x86-64-vm
+      mode: vm
+      update_tests: true
