@@ -46,15 +46,25 @@ slot_of() {
 section_part() {
     awk -v want="[$1]" '
         /^\[/ { cur = $0; next }
-        cur == want && /^boot_partition=/ { sub(/^boot_partition=/, ""); print; exit }
+        cur == want && /^boot_partition=/ {
+            sub(/^boot_partition=/, ""); sub(/[ \t]*#.*$/, ""); print; exit
+        }
     ' "$autoboot"
 }
 
 write_autoboot() { # <committed slot> <tryboot slot>
+    # Resolve both partitions first. Plain assignments abort under set -e, and
+    # nothing is written (autoboot.txt stays as it was) if either is unusable.
+    committed_part=$(part_of "$1")
+    trial_part=$(part_of "$2")
+    [ -n "$committed_part" ] && [ -n "$trial_part" ] || {
+        echo 'refusing to write autoboot.txt with an empty partition' >&2
+        exit 1
+    }
     tmp=$autoboot.new
     {
-        printf '[all]\ntryboot_a_b=1\nboot_partition=%s\n' "$(part_of "$1")"
-        printf '[tryboot]\nboot_partition=%s\n' "$(part_of "$2")"
+        printf '[all]\ntryboot_a_b=1\nboot_partition=%s\n' "$committed_part"
+        printf '[tryboot]\nboot_partition=%s\n' "$trial_part"
     } > "$tmp"
     sync "$tmp"
     mv -f "$tmp" "$autoboot"
@@ -81,12 +91,13 @@ case "${1:-}" in
     set-primary)
         slot=${2:?slot}
         part_of "$slot" > /dev/null
-        if [ "$slot" = "$(committed)" ]; then
+        base=$(committed)
+        if [ "$slot" = "$base" ]; then
             rm -f "$pending"
             write_autoboot "$slot" "$slot"
         else
             # Trial boot: the next `reboot '0 tryboot'` starts $slot once.
-            write_autoboot "$(committed)" "$slot"
+            write_autoboot "$base" "$slot"
             : > "$pending"
         fi
         sync
@@ -103,16 +114,28 @@ case "${1:-}" in
         case "$state" in
             good)
                 rm -f "$(bad_file "$slot")"
-                # A good trial slot that is the booted one becomes the commit.
-                if [ "$slot" = "$(current)" ] && [ "$slot" != "$(committed)" ]; then
+                # Only the booted slot that is the current trial becomes the
+                # commit. A trial that was withdrawn (set-state bad) is no
+                # longer the trial, so it cannot be committed afterwards.
+                if [ "$slot" = "$(current)" ] && [ "$slot" = "$(trial)" ] &&
+                    [ "$slot" != "$(committed)" ]; then
                     write_autoboot "$slot" "$slot"
                     rm -f "$pending"
                 fi
                 ;;
             bad)
+                # While a trial is pending, the committed slot is the only
+                # known-good fallback. RAUC marks the target bad before it
+                # overwrites it, so refuse: a half-written committed slot
+                # would be what the next normal boot selects.
+                if [ -e "$pending" ] && [ "$slot" = "$(committed)" ]; then
+                    echo "refusing to invalidate committed slot $slot while a trial is pending" >&2
+                    exit 1
+                fi
                 : > "$(bad_file "$slot")"
                 if [ "$slot" = "$(trial)" ]; then
-                    write_autoboot "$(committed)" "$(committed)"
+                    base=$(committed)
+                    write_autoboot "$base" "$base"
                     rm -f "$pending"
                 fi
                 ;;

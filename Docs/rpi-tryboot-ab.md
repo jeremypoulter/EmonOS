@@ -8,11 +8,13 @@ U-Boot. U-Boot stays the plan for older Pis that lack it (decision D3).
 The firmware reads `autoboot.txt` from the first FAT partition:
 
 ```
+# [all] boot_partition is the committed slot
 [all]
 tryboot_a_b=1
-boot_partition=2     # committed slot
+boot_partition=2
+# [tryboot] boot_partition is used once, after `reboot '0 tryboot'`
 [tryboot]
-boot_partition=3     # used once, after `reboot '0 tryboot'`
+boot_partition=3
 ```
 
 - A normal reboot always boots `[all] boot_partition`.
@@ -53,7 +55,7 @@ image per slot, with the system slot alongside.
 | `set-primary X` (X committed) | clear pending, `[tryboot]` = committed |
 | `get-primary` | trial slot if pending, else committed |
 | `set-state X good`, X booted and trial | commit: `[all]` = X, clear pending |
-| `set-state X bad` | record bad; if X is the trial, drop it |
+| `set-state X bad` | record bad; if X is the trial, drop it; refused for the committed slot while a trial is pending |
 | `get-current` | `rauc.slot=` from `/proc/cmdline` |
 
 Writes go to `autoboot.txt.new`, are synced, then renamed. The existing health

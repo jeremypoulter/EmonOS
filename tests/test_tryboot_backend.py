@@ -64,3 +64,40 @@ def test_rejects_unknown_slot_and_state(ctl):
     assert backend(ctl, "set-primary", "C").returncode != 0
     assert backend(ctl, "set-state", "A", "maybe").returncode != 0
     assert backend(ctl, "bogus").returncode != 0
+
+
+def test_withdrawn_trial_cannot_be_committed_later(ctl):
+    run(ctl, "set-primary", "B")
+    run(ctl, "set-state", "B", "bad", booted="B")
+    # B is still running, but its trial was withdrawn: a late "good" must not commit it.
+    run(ctl, "set-state", "B", "good", booted="B")
+    assert (ctl / "autoboot.txt").read_text() == FACTORY
+    assert run(ctl, "get-primary", booted="B") == "A"
+
+
+def test_committed_slot_cannot_be_invalidated_during_a_trial(ctl):
+    run(ctl, "set-primary", "B")
+    result = backend(ctl, "set-state", "A", "bad", booted="B")
+    assert result.returncode != 0
+    assert "committed slot" in result.stderr
+    assert run(ctl, "get-state", "A") == "good"
+    # After B commits, A is the inactive slot and can be marked bad for an install.
+    run(ctl, "set-state", "B", "good", booted="B")
+    run(ctl, "set-state", "A", "bad", booted="B")
+    assert run(ctl, "get-state", "A") == "bad"
+
+
+def test_unusable_committed_partition_leaves_metadata_alone(ctl):
+    broken = "[all]\ntryboot_a_b=1\nboot_partition=9\n[tryboot]\nboot_partition=9\n"
+    (ctl / "autoboot.txt").write_text(broken)
+    result = backend(ctl, "set-primary", "B")
+    assert result.returncode != 0
+    assert (ctl / "autoboot.txt").read_text() == broken
+    assert not (ctl / "emonos-pending").exists()
+
+
+def test_inline_comments_in_autoboot_are_ignored(ctl):
+    (ctl / "autoboot.txt").write_text(
+        "[all]\ntryboot_a_b=1\nboot_partition=2     # committed\n[tryboot]\nboot_partition=3  # trial\n"
+    )
+    assert run(ctl, "get-primary") == "A"
