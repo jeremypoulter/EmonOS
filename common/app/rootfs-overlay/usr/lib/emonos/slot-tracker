@@ -1,0 +1,1 @@
+Slot commit tracker: install-check refuses installs until /run/emonos-slot-state is committed.

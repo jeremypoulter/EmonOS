@@ -133,15 +133,22 @@ def test_install_check_rejects_mismatch(system, bundle, expected):
     assert result.returncode == expected
 
 
-@pytest.mark.parametrize("state,expected", [("pending", 11), ("committed", 0), (None, 0)])
-def test_install_check_blocks_uncommitted_trial(tmp_path, state, expected):
-    # The hook reads /run/emonos-slot-state; run a copy pointed at a temp file.
+@pytest.mark.parametrize("tracker,state,expected", [
+    (True, "pending", 11), (True, "", 11), (True, None, 11), (True, "committed", 0),
+    (False, None, 0), (False, "pending", 0),
+])
+def test_install_check_blocks_uncommitted_trial(tmp_path, tracker, state, expected):
+    # The hook reads /run/emonos-slot-state; run a copy pointed at temp files.
+    marker = tmp_path / "slot-tracker"
+    if tracker:
+        marker.write_text("x")
     script = tmp_path / "install-check"
-    script.write_text((OTA / "install-check").read_text().replace(
-        "/run/emonos-slot-state", str(tmp_path / "state")))
+    script.write_text((OTA / "install-check").read_text()
+                      .replace("/run/emonos-slot-state", str(tmp_path / "state"))
+                      .replace("/usr/lib/emonos/slot-tracker", str(marker)))
     script.chmod(0o755)
-    if state:
-        (tmp_path / "state").write_text(state + "\n")
+    if state is not None:
+        (tmp_path / "state").write_text(state + "\n" if state else "")
     result = subprocess.run(
         [str(script), "install-check"], capture_output=True, text=True,
         env={**os.environ, "RAUC_SYSTEM_COMPATIBLE": "x", "RAUC_MF_COMPATIBLE": "x"},

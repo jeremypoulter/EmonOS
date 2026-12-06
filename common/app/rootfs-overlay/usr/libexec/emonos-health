@@ -17,7 +17,9 @@ preload_done=/mnt/data/.preload.done
 # is an uncommitted trial and installs are refused, because RAUC would mark the
 # only known-good slot bad and a power cut would leave nothing bootable.
 state_file=/run/emonos-slot-state
-printf 'pending\n' > "$state_file"
+# Written via rename so install-check never reads a truncated file.
+printf 'pending\n' > "$state_file.tmp"
+mv "$state_file.tmp" "$state_file"
 
 record() {
     destination=$1
@@ -72,7 +74,8 @@ while :; do
         [ "$remaining" -gt 0 ] || break
         if timeout "$remaining" rauc status mark-good >"$probe_log" 2>&1; then
             reason='authenticated application checks passed; slot marked good'
-            printf 'committed\n' > "$state_file"
+            printf 'committed\n' > "$state_file.tmp"
+            mv "$state_file.tmp" "$state_file"
             record "$directory/last-good.json" good
             echo "EmonOS health: committed slot $slot version $version"
             exit 0
