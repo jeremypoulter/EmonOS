@@ -39,7 +39,10 @@ fi
 
 out=$file.new
 words=
-for word in $(cat "$file"); do
+read -r line < "$file"
+# Word splitting of the kernel command line is intended.
+# shellcheck disable=SC2086
+for word in $line; do
     case "$word" in
         rauc.slot=*) [ -n "$slot" ] && continue ;;
         root=*) [ -n "$slot" ] && continue ;;
