@@ -41,33 +41,33 @@ ifeq ($(VARIANT),debian)
 # mkosi's chroot and loop handling; the Docker socket is for the application
 # image preload. Use only on ephemeral hosts.
 DEBIAN_BUILDER ?= emonos-builder-debian:local
-emonos_x86_64_vm:
-	mkdir -p "$(abspath $(X86_OUTPUT))" "$(abspath $(EMONOS_RAUC_KEY_DIR))"
+# $(call debian_build,<board>,<output directory>)
+define debian_build
+	mkdir -p "$(abspath $(2))" "$(abspath $(EMONOS_RAUC_KEY_DIR))"
 	@# The build empties the output directory, so signing keys must not live in it.
-	@out=$$(realpath "$(abspath $(X86_OUTPUT))") && keys=$$(realpath "$(abspath $(EMONOS_RAUC_KEY_DIR))") && \
+	@out=$$(realpath "$(abspath $(2))") && keys=$$(realpath "$(abspath $(EMONOS_RAUC_KEY_DIR))") && \
 	    case "$$keys/" in "$$out/"*) \
 	    echo "EMONOS_RAUC_KEY_DIR ($$keys) must not be inside the output directory ($$out)" >&2; exit 1;; esac
 	docker build --tag $(DEBIAN_BUILDER) $(CURDIR)/ci/builder -f $(CURDIR)/ci/builder/debian.Dockerfile
 	docker run --rm --privileged --env SOURCE_DATE_EPOCH --env EMONOS_VERSION --env EMONOS_APP_FAULT \
-	    --env EMONOS_RAUC_KEY_DIR=/signing --env EMONOS_DEBIAN_OUTPUT=/out \
+	    --env EMONOS_BOARD=$(1) --env EMONOS_RAUC_KEY_DIR=/signing --env EMONOS_DEBIAN_OUTPUT=/out \
 	    --volume $(CURDIR):/workspace --volume $(abspath $(EMONOS_RAUC_KEY_DIR)):/signing \
-	    --volume $(abspath $(X86_OUTPUT)):/out --volume /var/run/docker.sock:/var/run/docker.sock \
+	    --volume $(abspath $(2)):/out --volume /var/run/docker.sock:/var/run/docker.sock \
 	    --workdir /workspace $(DEBIAN_BUILDER) sh debian/build.sh
+endef
+emonos_x86_64_vm:
+	$(call debian_build,x86-64-vm,$(X86_OUTPUT))
+# So far the Pi build produces the root filesystem and boot files only.
+emonos_rpi4:
+	$(call debian_build,rpi4,$(RPI4_OUTPUT))
 else
 emonos_x86_64_vm:
-ifeq ($(VARIANT),debian)
-	$(error VARIANT=debian x86-64-vm is not implemented yet)
-endif
 	PATH=$(HOST_TOOLS):$$PATH $(MAKE) -C $(BUILDROOT_DIR) O=$(X86_OUTPUT) BR2_EXTERNAL=$(EXTERNAL_DIR) emonos_x86_64_vm_defconfig
 	PATH=$(HOST_TOOLS):$$PATH $(MAKE) -C $(X86_OUTPUT)
-endif
-
 emonos_rpi4:
-ifeq ($(VARIANT),debian)
-	$(error VARIANT=debian rpi4 is not implemented yet)
-endif
 	PATH=$(HOST_TOOLS):$$PATH $(MAKE) -C $(BUILDROOT_DIR) O=$(RPI4_OUTPUT) BR2_EXTERNAL=$(EXTERNAL_DIR) emonos_rpi4_defconfig
 	PATH=$(HOST_TOOLS):$$PATH $(MAKE) -C $(RPI4_OUTPUT)
+endif
 
 run_x86_64_vm: emonos_x86_64_vm
 	qemu-system-x86_64 -machine q35 -accel kvm -cpu host -m 4096M -display none -serial mon:stdio -bios $(X86_OUTPUT)/images/OVMF.fd -drive file=$(X86_OUTPUT)/images/emonos-x86-64-vm.img,if=virtio,format=raw,snapshot=on,aio=threads -nic user,model=virtio-net-pci -device i6300esb -watchdog-action reset

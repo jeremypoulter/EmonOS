@@ -3,6 +3,9 @@
 # initrd. initramfs-tools with an explicit module list keeps it small.
 set -eu
 kver=$(ls /usr/lib/modules)
+# The Raspberry Pi OS kernel is injected as plain files, so build its module
+# index here; Debian's kernel package has already done so.
+depmod "$kver"
 printf 'MODULES=list\nCOMPRESS=zstd\n' > /etc/initramfs-tools/conf.d/emonos.conf
 # Comma-separated: mkosi splits --environment values on whitespace.
 echo "$EMONOS_INITRD_MODULES" | tr , '\n' > /etc/initramfs-tools/modules
