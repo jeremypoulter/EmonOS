@@ -19,8 +19,11 @@ def require(condition: bool, message: str) -> None:
 
 def mcopy(image: Path, offset: int, source: str) -> str:
     """Read one file out of a FAT partition inside a disk image."""
+    # The runner has no mtools; Buildroot builds it for genimage.
+    host_mcopy = OUTPUT / "host/bin/mcopy"
+    tool = str(host_mcopy) if host_mcopy.is_file() else "mcopy"
     return subprocess.check_output(
-        ["mcopy", "-n", "-i", f"{image}@@{offset}", f"::{source}", "-"], text=True,
+        [tool, "-n", "-i", f"{image}@@{offset}", f"::{source}", "-"], text=True,
     )
 
 
