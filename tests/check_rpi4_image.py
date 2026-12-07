@@ -17,13 +17,13 @@ def require(condition: bool, message: str) -> None:
         raise SystemExit(message)
 
 
-def mcopy(image: Path, offset: int, source: str) -> str:
+def mcopy(image: Path, offset: int, source: str) -> bytes:
     """Read one file out of a FAT partition inside a disk image."""
     # The runner has no mtools; Buildroot builds it for genimage.
     host_mcopy = OUTPUT / "host/bin/mcopy"
     tool = str(host_mcopy) if host_mcopy.is_file() else "mcopy"
     return subprocess.check_output(
-        [tool, "-n", "-i", f"{image}@@{offset}", f"::{source}", "-"], text=True,
+        [tool, "-n", "-i", f"{image}@@{offset}", f"::{source}", "-"],
     )
 
 
@@ -38,14 +38,14 @@ def main() -> None:
             "Pi partition order does not match autoboot.txt's partition numbers")
     offsets = {p["name"]: p["start"] * table["sectorsize"] for p in partitions}
 
-    autoboot = mcopy(image, offsets["boot"], "autoboot.txt")
+    autoboot = mcopy(image, offsets["boot"], "autoboot.txt").decode()
     require("tryboot_a_b=1" in autoboot and autoboot.count("boot_partition=2") == 2,
             "factory autoboot.txt does not commit slot A with no trial")
     for slot, name, uuid in (
         ("A", "kernel-a", "8d3d53e3-6d49-4c38-8349-aff6859e82fd"),
         ("B", "kernel-b", "a3ec664e-32ce-4665-95ea-7ae90ce9aa20"),
     ):
-        cmdline = mcopy(image, offsets[name], "cmdline.txt")
+        cmdline = mcopy(image, offsets[name], "cmdline.txt").decode()
         require(f"rauc.slot={slot}" in cmdline and f"root=PARTUUID={uuid}" in cmdline,
                 f"slot {slot} cmdline.txt does not select its own root")
         require("panic=10" in cmdline, f"slot {slot} cmdline.txt lacks panic=10")
