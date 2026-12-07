@@ -82,6 +82,16 @@ boot-control partition mounted at `/mnt/boot`.
 - RAUC compatible string is `emonos-rpi4-tryboot-v1`; the layout is not
   OTA-compatible with the U-Boot `bootstate-v2` cards.
 
+## Known limit: hang before userspace
+
+The BCM2835 hardware watchdog is only armed when systemd opens it
+(`RuntimeWatchdogSec`), and the firmware does not start it. A hang before
+systemd runs is therefore not reset by the watchdog. The Pi kernel fragment
+turns the hangs the kernel can detect (soft lockups, hung tasks, oopses) into
+panics, and `panic=10` reboots to the committed slot. A hard hang with no kernel
+activity at all still needs a power cycle until a kernel patch starts the
+watchdog at probe time (untested, not done here).
+
 ## Requirements and risks
 
 - **Bootloader EEPROM:** Pi 4 needs a recent EEPROM with `tryboot_a_b` support

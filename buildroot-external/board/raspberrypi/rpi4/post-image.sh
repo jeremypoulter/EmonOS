@@ -26,12 +26,12 @@ cp "${BOARD_DIR}/config.txt" "${BINARIES_DIR}/config.txt"
 # self-contained A and B boot slots. Factory state: A committed, no trial.
 printf '[all]\ntryboot_a_b=1\nboot_partition=2\n[tryboot]\nboot_partition=2\n' \
     > "${BINARIES_DIR}/autoboot.txt"
-# The Raspberry Pi kernel DTB hard-codes cgroup_disable=memory in /chosen; the
-# firmware replaces the DT bootargs with cmdline.txt, so Docker's cgroup v2
-# memory controller stays available. panic=10 and the watchdog (config.txt)
-# return a hung trial slot to the committed one. systemd.condition-first-boot
-# is dropped once emonos-persist records the machine ID in the slot.
-base_cmdline='console=ttyS0,115200 earlycon=bcm2835aux,mmio32,0xfe215040 8250.nr_uarts=1 rootfstype=squashfs rootwait=30 ro panic=10 systemd.condition-first-boot=true'
+# The firmware keeps the DTB's hard-coded cgroup_disable=memory when it merges
+# cmdline.txt, so cgroup_enable=memory is needed for Docker memory limits.
+# panic=10, the kernel hang-to-panic options and the watchdog (config.txt) return
+# a failed trial slot to the committed one. systemd.condition-first-boot is
+# dropped once emonos-persist records the machine ID in the slot.
+base_cmdline='console=ttyS0,115200 earlycon=bcm2835aux,mmio32,0xfe215040 8250.nr_uarts=1 rootfstype=squashfs rootwait=30 ro panic=10 cgroup_enable=memory systemd.condition-first-boot=true'
 for slot in A B; do
     lower=$(printf '%s' "$slot" | tr AB ab)
     printf '%s\n' "$base_cmdline" > "${BINARIES_DIR}/cmdline-${lower}.txt"

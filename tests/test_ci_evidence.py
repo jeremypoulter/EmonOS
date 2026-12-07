@@ -5,6 +5,12 @@ from types import SimpleNamespace
 from common import console_log_text, save_report_file, summarize_console, wait_for_app
 
 
+PI_REBOOTED = (
+    "[    0.000000] Kernel command line: console=ttyS0 ro rauc.slot=A\r\n"
+    "reboot: Restarting system\r\n"
+    "[    0.000000] Kernel command line: console=ttyS0 ro rauc.slot=A\r\n"
+)
+
 REBOOTED = (
     "\x1b[2J  Booting `EmonOS slot A'\r\nBooting Slot A\r\n"
     "[  OK  ] Stopped EmonOS bounded application health and slot commit.\r\n"
@@ -17,6 +23,7 @@ def test_console_summary_counts_boots_and_health_monitor_stops():
     assert summarize_console(REBOOTED) == {
         "boots": 2, "restarts": 1, "health_monitor_stops": 1,
     }
+    assert summarize_console(PI_REBOOTED)["boots"] == 2
     assert summarize_console("") == {"boots": 0, "restarts": 0, "health_monitor_stops": 0}
 
 

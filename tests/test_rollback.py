@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 
 from test_rauc import active_slot_hashes, target_file_hash, target_rauc_json
-from common import TARGET_COMPATIBLE, app_check_command
+from common import TARGET_COMPATIBLE, app_check_command, boot_banner
 
 
 def read_record(command, path: str) -> dict:
@@ -36,7 +36,7 @@ def reboot_into(command, target, slot: str, *, autonomous: bool = False) -> None
         command.run_check("sync")
         command.console.sendline("systemctl reboot")
     target.deactivate(command)
-    command.console.expect(f"Booting Slot {slot}", timeout=420 if autonomous else 180)
+    command.console.expect(boot_banner(slot), timeout=420 if autonomous else 180)
     command.console.expect("emonos login: ", timeout=180)
     # Redraw login and let ShellDriver handle it. Manual root login bypasses
     # its post-login kernel-console silencing and prompt-settle path.
@@ -112,7 +112,7 @@ def test_kernel_panic_falls_back_to_known_good_slot(command, target, target_name
     )
     command.console.sendline("systemctl reboot")
     target.deactivate(command)
-    command.console.expect("Booting Slot B", timeout=120)
+    command.console.expect(boot_banner("B"), timeout=120)
     # Buildroot's kernel panics when it cannot mount the slot. The Debian
     # variant fails earlier, in the initramfs, which reboots on panic=.
     index, _, _, _ = command.console.expect(
@@ -121,7 +121,7 @@ def test_kernel_panic_falls_back_to_known_good_slot(command, target, target_name
     )
     if index == 0:
         command.console.expect("Rebooting in 10 seconds", timeout=15)
-    command.console.expect("Booting Slot A", timeout=90)
+    command.console.expect(boot_banner("A"), timeout=90)
     command.console.expect("emonos login: ", timeout=180)
     command.console.sendline("")
     target.activate(command)

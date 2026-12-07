@@ -41,11 +41,20 @@ APP_STATUS_COMMAND = (
 )
 
 
+def boot_banner(slot: str) -> str:
+    """Regex for the serial line that shows which slot is booting.
+
+    GRUB prints "Booting Slot X". The Pi's tryboot firmware has no bootloader
+    banner, so the kernel's own command line (rauc.slot=X) marks the slot.
+    """
+    return rf"Booting Slot {slot}|Kernel command line:[^\n]*rauc\.slot={slot}"
+
+
 def summarize_console(text: str) -> dict:
     """Count boots and health-monitor reboots in a captured serial console log."""
     clean = re.sub(r"\x1b\[[0-9;?]*[A-Za-z]", "", text).replace("\r", "")
     return {
-        "boots": clean.count("Booting Slot"),
+        "boots": clean.count("Booting Slot") or clean.count("Kernel command line:"),
         "restarts": clean.count("reboot: Restarting system"),
         "health_monitor_stops": clean.count("Stopped EmonOS bounded application health"),
     }

@@ -49,6 +49,8 @@ def main() -> None:
         require(f"rauc.slot={slot}" in cmdline and f"root=PARTUUID={uuid}" in cmdline,
                 f"slot {slot} cmdline.txt does not select its own root")
         require("panic=10" in cmdline, f"slot {slot} cmdline.txt lacks panic=10")
+        require("cgroup_enable=memory" in cmdline,
+                f"slot {slot} cmdline.txt lacks cgroup_enable=memory (Docker memory limits)")
         for needed in ("Image", "bcm2711-rpi-4-b.dtb", "config.txt", "start4.elf"):
             mcopy(image, offsets[name], needed)
 

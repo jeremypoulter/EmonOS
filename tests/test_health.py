@@ -10,7 +10,7 @@ from types import SimpleNamespace
 import pytest
 
 from test_rollback import reboot_into
-from common import app_check_command
+from common import app_check_command, boot_banner
 
 
 OVERLAY = Path(__file__).parents[1] / "common/app/rootfs-overlay"
@@ -45,7 +45,7 @@ def test_reboot_login_is_owned_by_shell_driver(autonomous):
     assert ("send", "root") not in events
     assert events[-2:] == [("send", ""), ("activate",)]
     assert (("send", "systemctl reboot") in events) == (not autonomous)
-    assert ("expect", "Booting Slot A") in events
+    assert ("expect", boot_banner("A")) in events
 
 
 def test_api_key_fallback_does_not_embed_credential_in_command(monkeypatch):

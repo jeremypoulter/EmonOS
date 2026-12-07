@@ -30,6 +30,10 @@ def test_early_kernel_failure_reboots_and_root_wait_is_bounded():
     assert "rootwait=30" in (external / "board/pc/x86-64-vm/grub.cfg.in").read_text()
     post_image = (external / "board/raspberrypi/rpi4/post-image.sh").read_text()
     assert "rootwait=30" in post_image and "panic=10" in post_image
+    assert "cgroup_enable=memory" in post_image
+    pi_kernel = (external / "board/raspberrypi/rpi4/kernel-squashfs.config").read_text()
+    assert "CONFIG_BOOTPARAM_SOFTLOCKUP_PANIC=y" in pi_kernel
+    assert "CONFIG_BOOTPARAM_HUNG_TASK_PANIC=y" in pi_kernel
     assert "rootwait ro" not in post_image
 
 
