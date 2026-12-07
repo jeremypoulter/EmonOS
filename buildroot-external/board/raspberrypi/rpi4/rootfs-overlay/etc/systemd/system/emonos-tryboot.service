@@ -1,0 +1,16 @@
+[Unit]
+Description=EmonOS Raspberry Pi tryboot trial reboot
+After=local-fs.target mnt-boot.mount
+RequiresMountsFor=/mnt/boot
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+Environment=EMONOS_BOOT_CONTROL=/mnt/boot
+# Settle a trial that fell back (watchdog, panic, power cut) at boot; arm the
+# next reboot as a trial boot when an update has been installed.
+ExecStart=/usr/libexec/emonos-tryboot settle
+ExecStop=/usr/libexec/emonos-tryboot arm
+
+[Install]
+WantedBy=multi-user.target

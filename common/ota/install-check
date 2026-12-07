@@ -1,6 +1,25 @@
 #!/bin/sh
 set -eu
-test "${1:-}" = install-check || exit 1
+case "${1:-}" in
+    install-check) ;;
+    slot-post-install)
+        # Raspberry Pi tryboot bundles only (the manifest requests this hook for
+        # the kernel image). One boot-partition image serves both slots; stamp
+        # the target slot's cmdline.txt with its slot name, root PARTUUID and
+        # the running system's machine ID.
+        test "${RAUC_SLOT_CLASS:-}" = kernel || exit 0
+        slot=${RAUC_SLOT_BOOTNAME:?missing slot name}
+        device=${RAUC_SLOT_DEVICE:?missing slot device}
+        mount_point=$(mktemp -d)
+        trap 'umount "$mount_point" 2>/dev/null || true; rmdir "$mount_point"' EXIT
+        mount -t vfat -o rw,noatime "$device" "$mount_point"
+        /usr/libexec/emonos-cmdline "$mount_point/cmdline.txt" --slot "$slot" \
+            --machine-id "$(cat /etc/machine-id)"
+        sync
+        exit 0
+        ;;
+    *) exit 1 ;;
+esac
 if [ -z "${RAUC_SYSTEM_COMPATIBLE:-}" ] || \
     [ "$RAUC_SYSTEM_COMPATIBLE" != "${RAUC_MF_COMPATIBLE:-}" ]; then
     echo 'Bundle is not compatible with this EmonOS board' >&2

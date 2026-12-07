@@ -14,7 +14,12 @@ compatible=$(cat "$TARGET_DIR/usr/lib/emonos/compatible")
 cp --sparse=always "$images/kernel.img" "$stage/kernel.img"
 cp --sparse=always "$images/system.img" "$stage/rootfs.img"
 install -m 0755 "$directory/install-check" "$stage/install-check"
+# The Pi's kernel image is a whole FAT boot slot shared by A and B, so the
+# install-check hook stamps the slot-specific cmdline.txt after writing it.
+kernel_hooks=
+[ "$board" != rpi4 ] || kernel_hooks=hooks=post-install
 sed -e "s/@COMPATIBLE@/$compatible/" -e "s/@VERSION@/$version/" \
+    -e "s/@KERNEL_HOOKS@/$kernel_hooks/" \
     "$directory/manifest.raucm.in" > "$stage/manifest.raucm"
 find "$stage" -depth -print0 | xargs -0 -r touch -h -d "@$SOURCE_DATE_EPOCH"
 bundle="$images/emonos-$board.raucb"

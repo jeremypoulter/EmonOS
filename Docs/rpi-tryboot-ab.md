@@ -61,13 +61,26 @@ image per slot, with the system slot alongside.
 Writes go to `autoboot.txt.new`, are synced, then renamed. The existing health
 service (`emonos-health`) calls the same mark-good path it uses on x86.
 
-## Reboot into the trial
+## Buildroot Pi 4 implementation
 
-After an install, something must run `reboot '0 tryboot'` instead of a plain
-reboot, based on the `emonos-pending` flag. That wrapper is not written yet. If
-a plain reboot happens while the flag is set, the committed slot boots; the
-update flow should then notice the stale flag and retry or clear it. Both
-points are open for the implementation.
+The Buildroot Pi 4 image uses this design (U-Boot, `boot.scr` and the raw
+`bootstate` partition are gone). Partition names keep the shared RAUC slot
+names, so `kernel-a`/`kernel-b` are the FAT boot slots and `boot` is the
+boot-control partition mounted at `/mnt/boot`.
+
+- One bundle image (`kernel.img`, a boot slot) serves both slots. The bundle's
+  `slot-post-install` hook (in `install-check`) mounts the slot just written
+  and runs `emonos-cmdline` to set `rauc.slot=`, `root=PARTUUID=` and the
+  running system's `systemd.machine_id=`.
+- The machine ID lives in each slot's `cmdline.txt` (it was a U-Boot variable).
+  `emonos-persist` records it in the booted slot on first boot.
+- `emonos-tryboot.service` arms the trial. At shutdown, if RAUC left a pending
+  trial for a slot other than the running one, it writes `0 tryboot` to
+  `/run/systemd/reboot-param`, so a plain `systemctl reboot` boots the new slot
+  once. A reboot from the trial slot is never armed. At boot, a trial that was
+  armed but is not the running slot has fallen back and is withdrawn.
+- RAUC compatible string is `emonos-rpi4-tryboot-v1`; the layout is not
+  OTA-compatible with the U-Boot `bootstate-v2` cards.
 
 ## Requirements and risks
 

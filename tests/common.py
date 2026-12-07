@@ -11,7 +11,7 @@ from pathlib import Path
 _VARIANT_PREFIX = "emonos-debian-" if os.environ.get("EMONOS_VARIANT") == "debian" else "emonos-"
 TARGET_COMPATIBLE = {
     "x86-64-vm": f"{_VARIANT_PREFIX}x86-64-vm",
-    "rpi4": f"{_VARIANT_PREFIX}rpi4-bootstate-v2",
+    "rpi4": f"{_VARIANT_PREFIX}rpi4-tryboot-v1",
 }
 
 
