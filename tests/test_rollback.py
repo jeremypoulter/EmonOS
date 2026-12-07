@@ -169,6 +169,9 @@ def test_healthy_update_commits_and_reboots(command, target, target_name: str) -
     # Physical tests share one card. Explicitly return to healthy factory A
     # when requested so the broken-B test can follow without a reflash.
     if os.environ.get("EMONOS_WP7_RESTORE_A") == "1":
+        # The app check above legitimately wrote samples into the feed; compare
+        # the feed against its state now, not before that write.
+        original["feed_hash"] = target_file_hash(command, original["feed"])
         command.run_check("rauc status mark-active kernel.0")
         reboot_into(command, target, "A")
         assert wait_for_commit(command)["slot"] == "A"

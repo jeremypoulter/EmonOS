@@ -231,7 +231,7 @@ def test_container_crash_restarts_web(command) -> None:
 
 
 @pytest.mark.timeout(600)
-def test_ab_layout(command) -> None:
+def test_ab_layout(command, target_name: str) -> None:
     """T2, ARCH-4: both targets boot A with read-only root and persistent data."""
     command.run_check("grep -q 'rauc.slot=A' /proc/cmdline")
     command.run_check("grep -q ' / squashfs ro,' /proc/mounts")
@@ -250,7 +250,9 @@ def test_ab_layout(command) -> None:
     assert command.poll_until_success(
         "test -f /mnt/data/.preload.done", tries=150, timeout=600.0, sleepduration=4
     )
-    assert command.run_check("cat /sys/class/block/*/partition | wc -l") == ["7"]
+    # x86: boot, kernel/system A/B, bootstate, data. Pi tryboot: no bootstate.
+    expected = "6" if target_name == "rpi4" else "7"
+    assert command.run_check("cat /sys/class/block/*/partition | wc -l") == [expected]
 
 
 @pytest.mark.timeout(180)
@@ -269,7 +271,12 @@ def test_persistent_identity_and_ssh(command, target_name: str) -> None:
             "grub-editenv /mnt/boot/EFI/BOOT/grubenv list | sed -n 's/^MACHINE_ID=//p'"
         )[0]
     else:
-        stored_id = command.run_check("fw_printenv -n MACHINE_ID")[0]
+        # Pi tryboot keeps the ID in the booted slot's cmdline.txt (emonos-cmdline).
+        stored_id = command.run_check(
+            "d=$(mktemp -d) && mount -o ro /dev/disk/by-partlabel/kernel-a \"$d\" "
+            "&& sed -n 's/.*systemd.machine_id=\\([0-9a-f]*\\).*/\\1/p' \"$d/cmdline.txt\"; "
+            "umount \"$d\"; rmdir \"$d\""
+        )[0]
     assert stored_id == machine_id
     command.run_check("mountpoint -q /etc/ssh")
     command.run_check("test -s /mnt/data/ssh/ssh_host_ed25519_key.pub")
@@ -281,7 +288,7 @@ def test_data_partition_growth(command, target_name: str) -> None:
     """D11: last data partition uses spare media capacity before mounting."""
     if target_name == "x86-64-vm" and not os.environ.get("EMONOS_QEMU_DISK_SIZE"):
         pytest.skip("set EMONOS_QEMU_DISK_SIZE=10G to test repart on a larger VM disk")
-    device = "vda7" if target_name == "x86-64-vm" else "mmcblk0p7"
+    device = "vda7" if target_name == "x86-64-vm" else "mmcblk0p6"
     partition_sectors = int(command.run_check(f"cat /sys/class/block/{device}/size")[0])
     # Expect the grown data partition to exceed the 6 GiB runtime minimum.
     assert partition_sectors > 12582912
