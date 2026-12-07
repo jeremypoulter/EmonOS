@@ -6,3 +6,14 @@ if [ -z "${RAUC_SYSTEM_COMPATIBLE:-}" ] || \
     echo 'Bundle is not compatible with this EmonOS board' >&2
     exit 10
 fi
+# Refuse to install unless the booted slot is committed. RAUC marks the target
+# (the old, still-good slot) bad before writing, so a power cut during an
+# uncommitted trial would leave no bootable slot. Systems that ship the tracker
+# have /usr/lib/emonos/slot-tracker; a missing, empty or "pending" state file on
+# them means not yet committed (the health service may not have started). Older
+# systems without the marker are allowed.
+if [ -e /usr/lib/emonos/slot-tracker ] && \
+    [ "$(cat /run/emonos-slot-state 2>/dev/null || true)" != committed ]; then
+    echo 'Update pending commit: the running slot has not been marked good yet; retry once the health check has passed' >&2
+    exit 11
+fi

@@ -136,7 +136,12 @@ case "$*" in 'is-active emonos-preload.service') echo "$PRELOAD_STATE" ;; esac
     # Failure diagnostics must never reach the host's journal or Docker daemon.
     executable(bin_dir / "journalctl", f'#!/bin/sh\necho "journal-marker"\nexit {journal_status}\n')
     executable(bin_dir / "docker", "#!/bin/sh\necho docker-marker\nexit 0\n")
-    executable(bin_dir / "rauc", f'#!/bin/sh\necho "rauc $*" >> "$CALLS"\nexit {0 if mark_ok else 1}\n')
+    if mark_ok == "retry":
+        # Fail the first mark-good, succeed afterwards.
+        rauc = '#!/bin/sh\necho "rauc $*" >> "$CALLS"\n[ "$(grep -c "rauc " "$CALLS")" -ge 2 ]\n'
+    else:
+        rauc = f'#!/bin/sh\necho "rauc $*" >> "$CALLS"\nexit {0 if mark_ok else 1}\n'
+    executable(bin_dir / "rauc", rauc)
     probe = tmp_path / "probe"
     executable(probe, f'#!/bin/sh\necho "application service not active"\nexit {0 if probe_ok else 1}\n')
     (tmp_path / "version").write_text("0.2.0-broken\n")
@@ -153,6 +158,7 @@ case "$*" in 'is-active emonos-preload.service') echo "$PRELOAD_STATE" ;; esac
         "/mnt/data/.preload.done": marker,
         "/usr/libexec/emonos-health-probe": probe,
         "/run/emonos-health-probe.log": tmp_path / "probe.log",
+        "/run/emonos-slot-state": tmp_path / "slot-state",
     }.items():
         assert source in text, source
         text = text.replace(source, str(destination))
@@ -166,7 +172,7 @@ case "$*" in 'is-active emonos-preload.service') echo "$PRELOAD_STATE" ;; esac
 
 
 @pytest.mark.parametrize("probe_ok,mark_ok,outcome,elapsed", [
-    (True, True, "good", 0), (True, False, "failed", 0),
+    (True, True, "good", 0), (True, False, "failed", 300),
     (False, True, "failed", 300),
 ])
 def test_monitor_commit_failure_and_monotonic_deadline(tmp_path, probe_ok, mark_ok, outcome, elapsed):
@@ -185,7 +191,9 @@ def test_monitor_commit_failure_and_monotonic_deadline(tmp_path, probe_ok, mark_
     # With the preload marker present the monitor never waits on the preload.
     assert "is-active emonos-preload" not in commands
     if probe_ok and not mark_ok:
-        assert record["reason"] == "RAUC mark-good failed"
+        assert record["reason"].startswith("RAUC mark-good failed")
+    state = (tmp_path / "slot-state").read_text().strip()
+    assert state == ("committed" if outcome == "good" else "pending")
     # Failures put their reason, then the diagnostics, on the console; healthy
     # boots stay quiet.
     console = tmp_path / "console"
@@ -240,3 +248,14 @@ def test_health_unit_is_not_ordered_after_docker_or_preload():
                         if line.split("=")[0] in {"After", "Requires", "Wants", "BindsTo", "Requisite"})
     assert "emonos-preload" not in ordering and "docker" not in ordering
     assert "FailureAction=reboot" in unit
+
+
+def test_transient_mark_good_failure_is_retried_and_commits(tmp_path):
+    if not shutil.which("jq"):
+        pytest.skip("install jq for host-only health policy tests")
+    result, health, commands = run_monitor(tmp_path, True, "retry")
+    assert result.returncode == 0, result.stderr
+    assert commands.count("rauc status mark-good") == 2
+    assert "systemctl reboot" not in commands
+    assert (tmp_path / "slot-state").read_text().strip() == "committed"
+    assert json.loads((health / "last-good.json").read_text())["elapsed_seconds"] == 5
