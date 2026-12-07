@@ -50,10 +50,12 @@ def test_data_partition_type_matches_repart(target_name: str, repo_root: Path) -
     if not image.is_file():
         pytest.skip(f"build {target_name} first")
     table = subprocess.check_output(["sfdisk", "-d", str(image)], text=True)
-    data = next(line for line in table.splitlines() if ".img6 :" in line)
+    # x86 keeps kernel slots and bootstate; the Pi tryboot layout has no bootstate.
+    marker = ".img6 :" if target_name == "rpi4" else ".img7 :"
+    data = next(line for line in table.splitlines() if marker in line)
     assert f"type={expected}" in data.lower()
     for line in table.splitlines():
-        if ".img" in line and ".img6 :" not in line:
+        if ".img" in line and marker not in line:
             assert f"type={expected}" not in line.lower()
 
 
