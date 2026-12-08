@@ -196,13 +196,15 @@ def run_interrupted_pi_install(command, target, target_name: str) -> None:
     if original_b == new_root:
         # An earlier update test left B holding this very image, so an
         # interrupted write would be indistinguishable from a complete one.
-        # Disturb B (inactive, so safe) and take the baseline again.
+        # Zero all of B (inactive, so safe): wherever the cut lands, the
+        # partly written slot differs from both the baseline and the update.
         command.run_check(
-            "dd if=/dev/zero of=/dev/disk/by-partlabel/system-b bs=1M seek=100 count=1 "
-            "conv=notrunc status=none && sync", timeout=60,
+            "dd if=/dev/zero of=/dev/disk/by-partlabel/system-b bs=1M "
+            "count=$(( $(blockdev --getsize64 /dev/disk/by-partlabel/system-b) / 1048576 )) "
+            "conv=notrunc status=none && sync", timeout=300,
         )
         original_b = target_file_hash(command, "/dev/disk/by-partlabel/system-b").split()[0]
-        assert original_b != new_root, "slot B still matches the update after being disturbed"
+        assert original_b != new_root, "slot B still matches the update after being cleared"
     assert pi_power_state() == "ON", "single-channel Pi Power1 relay must be ON before install"
     command.run_check("sync")
     # Progress is global across kernel and rootfs images. rootfs.1 starts near

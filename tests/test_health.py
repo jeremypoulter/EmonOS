@@ -270,3 +270,24 @@ def test_transient_mark_good_failure_is_retried_and_commits(tmp_path):
     assert "systemctl reboot" not in commands
     assert (tmp_path / "slot-state").read_text().strip() == "committed"
     assert json.loads((health / "last-good.json").read_text())["elapsed_seconds"] == 5
+
+
+def test_monitor_keeps_only_the_newest_five_failure_captures(tmp_path):
+    if not shutil.which("jq"):
+        pytest.skip("install jq for host-only health policy tests")
+    failures = tmp_path / "health" / "failures"
+    failures.mkdir(parents=True)
+    for day in range(1, 8):
+        for suffix in ("json", "web.log"):
+            old = failures / f"old{day}.{suffix}"
+            old.write_text("x")
+            stamp = 1_700_000_000 + day * 86_400
+            os.utime(old, (stamp, stamp))
+    result, health, _ = run_monitor(tmp_path, probe_ok=False, mark_ok=True)
+    assert result.returncode == 1, result.stderr
+    names = {path.name for path in (health / "failures").iterdir()}
+    # The newest five failures stay: this boot and old7 down to old4.
+    assert {"test-boot.json", "test-boot.web.log"} <= names
+    for day in range(4, 8):
+        assert {f"old{day}.json", f"old{day}.web.log"} <= names
+    assert not any(name.startswith(f"old{day}.") for day in range(1, 4) for name in names)
