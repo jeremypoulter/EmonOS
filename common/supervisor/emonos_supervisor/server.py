@@ -30,6 +30,17 @@ class _Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
+    def send_error(self, code, message=None, explain=None):
+        # Inherited dispatch/parser rejections (501, 400, 414...) are audited too.
+        audit.info("%s %s op=- status=%d", getattr(self, "command", "-"), getattr(self, "path", "-"), code)
+        self.close_connection = True
+        super().send_error(code, message, explain)
+
+    def _reject(self, status, body, name="-"):
+        # The request body was not consumed, so the connection cannot be reused.
+        self.close_connection = True
+        self._reply(status, body, name)
+
     def _authorised(self):
         return auth.check(self.server.token, self.headers.get("Authorization"))
 
@@ -42,20 +53,20 @@ class _Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         if not self._authorised():
-            return self._reply(401, {"error": "unauthorised"})
+            return self._reject(401, {"error": "unauthorised"})
         if not self.path.startswith(PREFIX + "/"):
-            return self._reply(404, {"error": "not found"})
+            return self._reject(404, {"error": "not found"})
         name = self.path[len(PREFIX) + 1:]
         try:
             length = int(self.headers.get("Content-Length", "0"))
             if not 0 <= length <= MAX_BODY:
-                return self._reply(413, {"error": "body too large"}, name)
+                return self._reject(413, {"error": "body too large"}, name)
             raw = self.rfile.read(length) if length else b"{}"
             params = json.loads(raw or b"{}")
             if not isinstance(params, dict):
                 raise ValueError("params must be an object")
-        except (ValueError, json.JSONDecodeError):
-            return self._reply(400, {"error": "bad request"}, name)
+        except (ValueError, RecursionError):
+            return self._reject(400, {"error": "bad request"}, name)
         try:
             result = self.server.registry.call(name, params)
         except UnknownOperation:

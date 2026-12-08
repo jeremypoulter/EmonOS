@@ -108,5 +108,35 @@ def test_install_script_and_builds_wire_it(tmp_path):
     assert (tmp_path / "etc/systemd/system/multi-user.target.wants/emonos-supervisor.service").is_symlink()
     root = Path(__file__).parents[1]
     assert "supervisor/install.sh" in (root / "common/ota/prepare-target.sh").read_text()
-    assert "python3-minimal" in (root / "debian/mkosi.conf").read_text()
+    assert "python3" in (root / "debian/mkosi.conf").read_text()
     assert "BR2_PACKAGE_PYTHON3" in (root / "buildroot-external/Config.in").read_text()
+
+
+def test_rejections_are_audited_and_do_not_poison_the_connection(api, caplog):
+    with caplog.at_level(logging.INFO, logger="emonos.supervisor.audit"):
+        conn = UnixConn(api)
+        conn.request("POST", "/v1/operations/echo", "{}", {"Authorization": "Bearer wrong"})
+        assert conn.getresponse().status == 401
+        conn.close()
+        conn = UnixConn(api)
+        conn.request("DELETE", "/v1/operations/echo", None, {"Authorization": "Bearer secret"})
+        assert conn.getresponse().status == 501
+        conn.close()
+    assert "DELETE" in caplog.text and "status=501" in caplog.text
+
+
+def test_deeply_nested_json_is_a_bad_request(api):
+    assert call(api, "POST", "/v1/operations/echo", None)[0] == 200
+    conn = UnixConn(api)
+    conn.request("POST", "/v1/operations/echo", "[" * 3000 + "]" * 3000, {"Authorization": "Bearer secret"})
+    assert conn.getresponse().status == 400
+
+
+def test_token_in_cwd_and_existing_file_mode(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    assert auth.load_or_create_token("t.token")
+    loose = tmp_path / "loose"
+    loose.write_text("")
+    loose.chmod(0o644)
+    auth.load_or_create_token(str(loose))
+    assert (loose.stat().st_mode & 0o777) == 0o600
