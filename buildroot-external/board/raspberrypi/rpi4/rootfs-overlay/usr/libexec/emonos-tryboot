@@ -1,0 +1,54 @@
+#!/bin/sh
+# Drives the Raspberry Pi tryboot trial around reboots.
+#
+#   arm     At shutdown. If RAUC installed an update (the backend reports a
+#           primary slot other than the one running) ask the firmware to boot it
+#           once: the reboot argument "0 tryboot" is passed to the firmware by
+#           systemd-shutdown. A reboot from the trial slot itself is never
+#           armed, so a failed trial falls back to the committed slot.
+#   settle  At boot. A pending trial that was armed but is no longer the
+#           running slot has failed or fallen back: withdraw it so ordinary
+#           reboots stay on the committed slot.
+set -eu
+
+backend=${EMONOS_RAUC_BACKEND:-/usr/libexec/emonos-rauc-tryboot}
+ctl=${EMONOS_BOOT_CONTROL:-/mnt/boot}
+param=${EMONOS_REBOOT_PARAM:-/run/systemd/reboot-param}
+pending=$ctl/emonos-pending
+armed=$ctl/emonos-armed
+# Lists queued systemd jobs; a reboot has a reboot.target job, a poweroff or a
+# plain restart of this service does not.
+jobs=${EMONOS_JOBS_COMMAND:-systemctl list-jobs --no-legend}
+
+case "${1:-}" in
+    arm)
+        [ -e "$pending" ] || exit 0
+        # The firmware only honours "0 tryboot" on a reboot. Poweroff and a
+        # service restart keep the pending install for the next reboot.
+        # shellcheck disable=SC2086
+        $jobs | grep -q 'reboot\.target' || exit 0
+        current=$("$backend" get-current)
+        primary=$("$backend" get-primary)
+        [ "$primary" != "$current" ] || exit 0
+        printf '0 tryboot\n' > "$param"
+        : > "$armed"
+        sync "$armed" 2> /dev/null || sync
+        ;;
+    settle)
+        [ -e "$pending" ] || { rm -f "$armed"; exit 0; }
+        [ -e "$armed" ] || exit 0
+        current=$("$backend" get-current)
+        primary=$("$backend" get-primary)
+        if [ "$primary" = "$current" ]; then
+            # Booted into the trial: it stays armed until health commits it.
+            exit 0
+        fi
+        echo "Trial slot $primary did not commit; staying on $current" >&2
+        "$backend" set-primary "$current"
+        rm -f "$armed"
+        ;;
+    *)
+        echo 'usage: emonos-tryboot arm|settle' >&2
+        exit 1
+        ;;
+esac

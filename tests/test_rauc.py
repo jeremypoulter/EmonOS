@@ -9,7 +9,7 @@ import subprocess
 from pathlib import Path
 
 import pytest
-from common import TARGET_COMPATIBLE, app_check_command, boot_announcement, reboot_command
+from common import TARGET_COMPATIBLE, app_check_command, boot_banner
 
 
 def target_rauc_json(command, arguments: str) -> dict:
@@ -105,7 +105,7 @@ def test_rauc_status(command, target_name: str) -> None:
         if target_name == "x86-64-vm":
             environment = command.run_check("grub-editenv /mnt/boot/EFI/BOOT/grubenv list")
         else:
-            environment = command.run_check("fw_printenv BOOT_ORDER BOOT_A_LEFT BOOT_B_LEFT")
+            environment = command.run_check("cat /mnt/boot/autoboot.txt; ls /mnt/boot")
         pytest.fail("Unexpected boot primary: " + json.dumps(result) + "\n" + "\n".join(environment))
     slots = {name: details for entry in result["slots"] for name, details in entry.items()}
     assert set(slots) == {"boot.0", "kernel.0", "kernel.1", "rootfs.0", "rootfs.1"}
@@ -114,7 +114,10 @@ def test_rauc_status(command, target_name: str) -> None:
         kernel = slots[f"kernel.{index}"]
         rootfs = slots[f"rootfs.{index}"]
         assert kernel["bootname"] == bootname
-        assert kernel["boot_status"] == ("good" if index == 0 else "bad")
+        # U-Boot marked the factory B slot bad; the tryboot backend reports a
+        # slot good until RAUC or the health service marks it bad.
+        factory_b = "good" if target_name == "rpi4" else "bad"
+        assert kernel["boot_status"] == ("good" if index == 0 else factory_b)
         assert rootfs["parent"] == f"kernel.{index}"
         assert kernel["state"] == ("booted" if index == 0 else "inactive")
         for slot in (kernel, rootfs):
@@ -233,10 +236,11 @@ def test_update_round_trip(command, target, target_name: str) -> None:
     assert installed["booted"] == "A" and installed["boot_primary"] == "kernel.1"
     command.run_check(f"test -z \"$(systemctl --failed --no-pager --no-legend --plain)\"")
     command.run_check("sync")
-    command.console.sendline(reboot_command(target_name))
+    command.console.sendline("systemctl reboot")
     target.deactivate(command)
-    # GRUB/U-Boot announce the slot on the serial console before systemd login.
-    command.console.expect(boot_announcement(target_name, "B"), timeout=180)
+    # Serial announcement comes from GRUB or the kernel command line (Pi tryboot),
+    # before systemd login.
+    command.console.expect(boot_banner("B"), timeout=180)
     command.console.expect("emonos login: ", timeout=180)
     command.console.sendline("")
     target.activate(command)

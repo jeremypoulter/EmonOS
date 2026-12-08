@@ -9,40 +9,10 @@ from pathlib import Path
 
 # The Debian variant has its own compatible strings (see common/ota/prepare-target.sh).
 _VARIANT_PREFIX = "emonos-debian-" if os.environ.get("EMONOS_VARIANT") == "debian" else "emonos-"
-DEBIAN = os.environ.get("EMONOS_VARIANT") == "debian"
 TARGET_COMPATIBLE = {
     "x86-64-vm": f"{_VARIANT_PREFIX}x86-64-vm",
-    # The Debian Pi boots with the firmware's tryboot, the Buildroot Pi with U-Boot.
-    "rpi4": f"{_VARIANT_PREFIX}rpi4-tryboot-v1" if DEBIAN else f"{_VARIANT_PREFIX}rpi4-bootstate-v2",
+    "rpi4": f"{_VARIANT_PREFIX}rpi4-tryboot-v1",
 }
-
-
-def disk_partition_count(target_name: str) -> int:
-    """Partitions in the factory disk image: the Debian Pi has no bootstate partition."""
-    return 6 if DEBIAN and target_name == "rpi4" else 7
-
-
-def reboot_command(target_name: str) -> str:
-    """Debian's Pi starts a pending A/B trial only through emonos-reboot (`0 tryboot`)."""
-    return "emonos-reboot" if DEBIAN and target_name == "rpi4" else "systemctl reboot"
-
-
-def boot_announcement(target_name: str, slot: str) -> str:
-    """Console text that shows the machine restarted, before systemd's login prompt.
-
-    GRUB and U-Boot print the slot they chose. The Debian Pi's firmware boots
-    the slot without a message, so wait for the initramfs's first line; the
-    slot itself is checked in the running system after login.
-    """
-    if DEBIAN and target_name == "rpi4":
-        return "Loading, please wait"
-    return f"Booting Slot {slot}"
-
-
-def data_partition_device(target_name: str) -> str:
-    """Block device name of the data partition, which is always the last one."""
-    prefix = "vda" if target_name == "x86-64-vm" else "mmcblk0p"
-    return f"{prefix}{disk_partition_count(target_name)}"
 
 
 def app_check_command() -> str:
@@ -71,11 +41,20 @@ APP_STATUS_COMMAND = (
 )
 
 
+def boot_banner(slot: str) -> str:
+    """Regex for the serial line that shows which slot is booting.
+
+    GRUB prints "Booting Slot X". The Pi's tryboot firmware has no bootloader
+    banner, so the kernel's own command line (rauc.slot=X) marks the slot.
+    """
+    return rf"Booting Slot {slot}|Kernel command line:[^\n]*rauc\.slot={slot}"
+
+
 def summarize_console(text: str) -> dict:
     """Count boots and health-monitor reboots in a captured serial console log."""
     clean = re.sub(r"\x1b\[[0-9;?]*[A-Za-z]", "", text).replace("\r", "")
     return {
-        "boots": clean.count("Booting Slot"),
+        "boots": clean.count("Booting Slot") or clean.count("Kernel command line:"),
         "restarts": clean.count("reboot: Restarting system"),
         "health_monitor_stops": clean.count("Stopped EmonOS bounded application health"),
     }

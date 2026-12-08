@@ -13,8 +13,8 @@ OTA scripts and genimage recipes. The recipe started from ramcq's mkosi gist.
 - **Docker** comes from Docker's own apt repository, which has no snapshots.
   The signing key is checked against a pinned fingerprint, and `docker-ce`,
   `docker-ce-cli` and `docker-compose-plugin` are pinned to exact versions in
-  `mkosi.conf`. `containerd.io` still floats: every build writes
-  `images/packages.txt`, so pin it from a known-good build's list. Docker's
+  `mkosi.conf`, as is `containerd.io`. To update them, take the new versions
+  from a known-good build's `images/packages.txt`. Docker's
   repository keeps old versions, so a pin fails loudly if one is withdrawn.
 - A fully offline build needs a local mirror of these two sources. That is
   not done yet and is tracked by the dependency-management issues.

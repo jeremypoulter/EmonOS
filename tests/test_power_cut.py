@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from common import TARGET_COMPATIBLE, boot_announcement
+from common import TARGET_COMPATIBLE, boot_banner
 from power_cut import (complete_guest_triggered_power_cut, cut_qemu_power,
                        pi_power_state, restore_qemu_power)
 from test_rauc import active_slot_hashes, target_file_hash, target_rauc_json
@@ -223,8 +223,8 @@ def run_interrupted_pi_install(command, target, target_name: str) -> None:
         f"{watcher_path}; rauc install {target_bundle} >{state_file} 2>&1 &",
     )
     evidence = {"target": "rpi4", "phase": "rootfs.1",
-                "bundle_sha256": expected_bundle, "firmware": "Pi EEPROM/U-Boot unchanged",
-                "bootstate": "same raw partition; no flash or reset", "before": original}
+                "bundle_sha256": expected_bundle, "firmware": "Pi EEPROM unchanged",
+                "bootstate": "same boot-control partition; no flash or reset", "before": original}
 
     # Detach only ShellDriver before power disappears; leave SerialDriver ready
     # to observe firmware/kernel output and recover the login after Power1 on.
@@ -234,7 +234,7 @@ def run_interrupted_pi_install(command, target, target_name: str) -> None:
     )
     evidence["observed_copy_progress"] = int(stage_match.group(1))
     evidence.update(complete_guest_triggered_power_cut())
-    command.console.expect(boot_announcement(target_name, "A"), timeout=300)
+    command.console.expect(boot_banner("A"), timeout=300)
     command.console.expect("emonos login: ", timeout=300)
     command.console.sendline("")
     target.activate(command)

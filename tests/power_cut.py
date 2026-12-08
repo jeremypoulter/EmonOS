@@ -8,6 +8,8 @@ from pathlib import Path
 
 from labgrid.util import PtxExpect
 
+from common import boot_banner
+
 
 FLASH_SCRIPT = Path(__file__).parents[1] / "flash.sh"
 
@@ -105,7 +107,7 @@ def cut_qemu_power(target, command, state_dir: Path) -> dict:
 def restore_qemu_power(target, command) -> None:
     qemu = target.get_driver("QEMUDriver")
     qemu.on()
-    command.console.expect("Booting Slot A", timeout=180)
+    command.console.expect(boot_banner("A"), timeout=180)
     command.console.expect("emonos login: ", timeout=180)
     command.console.sendline("")
     target.activate(command)

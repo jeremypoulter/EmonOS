@@ -17,6 +17,22 @@ if command -v grub-editenv >/dev/null; then
         echo "GRUB machine ID differs from running system" >&2
         exit 1
     fi
+elif [ -e /mnt/boot/autoboot.txt ]; then
+    # Raspberry Pi tryboot: the identity lives in the booted slot's cmdline.txt
+    # (systemd.machine_id=). Updates copy it into the slot they write.
+    mountpoint -q /mnt/boot
+    slot=$(sed -n 's/.*rauc.slot=\([AB]\).*/\1/p' /proc/cmdline)
+    test -n "$slot"
+    current=$(sed -n 's/.*systemd.machine_id=\([0-9a-f]*\).*/\1/p' /proc/cmdline)
+    if [ -z "$current" ]; then
+        mount_point=$(mktemp -d)
+        trap 'umount "$mount_point" 2>/dev/null || true; rmdir "$mount_point"' EXIT
+        mount -t vfat -o rw,noatime "/dev/disk/by-partlabel/kernel-$(echo "$slot" | tr 'AB' 'ab')" "$mount_point"
+        /usr/libexec/emonos-cmdline "$mount_point/cmdline.txt" --machine-id "$machine_id"
+    elif [ "$current" != "$machine_id" ]; then
+        echo "Boot partition machine ID differs from running system" >&2
+        exit 1
+    fi
 elif command -v fw_setenv >/dev/null; then
     # Do not mistake an unreadable/corrupt environment for a missing key.
     fw_printenv BOOT_ORDER >/dev/null

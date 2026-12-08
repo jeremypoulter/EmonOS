@@ -15,16 +15,18 @@
 #
 # RAUC calls: get-primary | set-primary <slot> | get-state <slot> |
 #             set-state <slot> good|bad | get-current
-# Also: reconcile, run early on every boot (see emonos-tryboot-reconcile).
 #
 # EMONOS_BOOT_CONTROL is the directory holding autoboot.txt (default
-# /mnt/boot); EMONOS_CMDLINE overrides /proc/cmdline for tests.
+# /mnt/boot-control); EMONOS_CMDLINE overrides /proc/cmdline for tests.
 set -eu
 
-ctl=${EMONOS_BOOT_CONTROL:-/mnt/boot}
+ctl=${EMONOS_BOOT_CONTROL:-/mnt/boot-control}
 cmdline=${EMONOS_CMDLINE:-/proc/cmdline}
 autoboot=$ctl/autoboot.txt
 pending=$ctl/emonos-pending
+# Written by emonos-tryboot when it asks the firmware to boot the pending slot.
+# It belongs to one pending install, so every change of that install clears it.
+armed=$ctl/emonos-armed
 slots='A B'
 
 part_of() {
@@ -94,11 +96,12 @@ case "${1:-}" in
         part_of "$slot" > /dev/null
         base=$(committed)
         if [ "$slot" = "$base" ]; then
-            rm -f "$pending"
+            rm -f "$pending" "$armed"
             write_autoboot "$slot" "$slot"
         else
             # Trial boot: the next `reboot '0 tryboot'` starts $slot once.
             write_autoboot "$base" "$slot"
+            rm -f "$armed"
             : > "$pending"
         fi
         sync
@@ -121,7 +124,7 @@ case "${1:-}" in
                 if [ "$slot" = "$(current)" ] && [ "$slot" = "$(trial)" ] &&
                     [ "$slot" != "$(committed)" ]; then
                     write_autoboot "$slot" "$slot"
-                    rm -f "$pending"
+                    rm -f "$pending" "$armed"
                 fi
                 ;;
             bad)
@@ -137,7 +140,7 @@ case "${1:-}" in
                 if [ "$slot" = "$(trial)" ]; then
                     base=$(committed)
                     write_autoboot "$base" "$base"
-                    rm -f "$pending"
+                    rm -f "$pending" "$armed"
                 fi
                 ;;
             *) echo "unknown state: $state" >&2; exit 1 ;;
@@ -147,20 +150,8 @@ case "${1:-}" in
     get-current)
         current
         ;;
-    reconcile)
-        # A pending trial that did not boot (the trial slot failed and the
-        # firmware fell back, or someone rebooted without `0 tryboot`) leaves a
-        # stale flag. Drop it so get-primary reports what is really committed.
-        if [ -e "$pending" ] && [ "$(current)" = "$(committed)" ]; then
-            stale=$(trial)
-            if [ "$stale" != "$(committed)" ]; then : > "$(bad_file "$stale")"; fi
-            write_autoboot "$(committed)" "$(committed)"
-            rm -f "$pending"
-            sync
-        fi
-        ;;
     *)
-        echo "usage: $0 get-primary|set-primary SLOT|get-state SLOT|set-state SLOT good|bad|get-current|reconcile" >&2
+        echo "usage: $0 get-primary|set-primary SLOT|get-state SLOT|set-state SLOT good|bad|get-current" >&2
         exit 1
         ;;
 esac

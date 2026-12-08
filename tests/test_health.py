@@ -9,9 +9,8 @@ from types import SimpleNamespace
 
 import pytest
 
-import common
 from test_rollback import reboot_into
-from common import app_check_command
+from common import app_check_command, boot_banner
 
 
 OVERLAY = Path(__file__).parents[1] / "common/app/rootfs-overlay"
@@ -44,31 +43,9 @@ def test_reboot_login_is_owned_by_shell_driver(autonomous):
     )
     reboot_into(command, target, "A", autonomous=autonomous)
     assert ("send", "root") not in events
-    # ShellDriver activates after the login line; then the slot is confirmed.
-    assert events[-3:-1] == [("send", ""), ("activate",)]
-    assert events[-1] == ("run", "grep -q 'rauc.slot=A' /proc/cmdline")
+    assert events[-2:] == [("send", ""), ("activate",)]
     assert (("send", "systemctl reboot") in events) == (not autonomous)
-    assert ("expect", "Booting Slot A") in events
-
-
-@pytest.mark.parametrize("autonomous", [False, True])
-def test_debian_pi_reboots_with_tryboot_and_waits_for_the_initramfs(monkeypatch, autonomous):
-    monkeypatch.setattr(common, "DEBIAN", True)
-    events = []
-    console = SimpleNamespace(
-        sendline=lambda value: events.append(("send", value)),
-        expect=lambda value, timeout: events.append(("expect", value)),
-    )
-    command = SimpleNamespace(console=console, run_check=lambda value: events.append(("run", value)))
-    target = SimpleNamespace(
-        deactivate=lambda _: events.append(("deactivate",)),
-        activate=lambda _: events.append(("activate",)),
-    )
-    reboot_into(command, target, "B", autonomous=autonomous, target_name="rpi4")
-    assert (("send", "emonos-reboot") in events) == (not autonomous)
-    assert ("send", "systemctl reboot") not in events
-    assert ("expect", "Loading, please wait") in events
-    assert events[-1] == ("run", "grep -q 'rauc.slot=B' /proc/cmdline")
+    assert ("expect", boot_banner("A")) in events
 
 
 def test_api_key_fallback_does_not_embed_credential_in_command(monkeypatch):

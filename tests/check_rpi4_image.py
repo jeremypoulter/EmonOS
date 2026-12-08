@@ -1,16 +1,15 @@
 #!/usr/bin/env python3
-"""Validate the Pi factory image's redundant U-Boot/Linux boot-state contract."""
+"""Validate the Pi factory image's tryboot A/B layout and RAUC identity."""
 
 import json
 from pathlib import Path
 import subprocess
-import zlib
 
 
 ROOT = Path(__file__).parents[1]
 OUTPUT = ROOT / "output/rpi4"
-ENV_SIZE = 0x4000
-COMPATIBLE = "emonos-rpi4-bootstate-v2"
+COMPATIBLE = "emonos-rpi4-tryboot-v1"
+EXPECTED = ["boot", "kernel-a", "kernel-b", "system-a", "system-b", "data"]
 
 
 def require(condition: bool, message: str) -> None:
@@ -18,79 +17,56 @@ def require(condition: bool, message: str) -> None:
         raise SystemExit(message)
 
 
-def config_value(config: str, key: str) -> str:
-    prefix = f"{key}="
-    for line in config.splitlines():
-        if line.startswith(prefix):
-            return line[len(prefix):]
-    raise SystemExit(f"missing {key} from U-Boot .config")
+def mcopy(image: Path, offset: int, source: str) -> bytes:
+    """Read one file out of a FAT partition inside a disk image."""
+    # The runner has no mtools; Buildroot builds it for genimage.
+    host_mcopy = OUTPUT / "host/bin/mcopy"
+    tool = str(host_mcopy) if host_mcopy.is_file() else "mcopy"
+    return subprocess.check_output(
+        [tool, "-n", "-i", f"{image}@@{offset}", f"::{source}", "-"],
+    )
 
 
 def main() -> None:
     image = OUTPUT / "images/emonos-rpi4.img"
-    bootstate_image = OUTPUT / "images/bootstate.img"
-    uboot_config = OUTPUT / "build/uboot-2026.01/.config"
-    for path in (image, bootstate_image, uboot_config):
-        require(path.is_file(), f"missing Pi build artifact: {path}")
-
-    partition_table = json.loads(subprocess.check_output(
+    require(image.is_file(), f"missing Pi build artifact: {image}")
+    table = json.loads(subprocess.check_output(
         ["sfdisk", "--json", str(image)], text=True,
     ))["partitiontable"]
-    sector_size = partition_table["sectorsize"]
-    bootstate = next(
-        partition for partition in partition_table["partitions"]
-        if partition.get("name") == "bootstate"
-    )
-    first_offset = bootstate["start"] * sector_size
-    redundant_offset = first_offset + ENV_SIZE
+    partitions = table["partitions"]
+    require([p.get("name") for p in partitions] == EXPECTED,
+            "Pi partition order does not match autoboot.txt's partition numbers")
+    offsets = {p["name"]: p["start"] * table["sectorsize"] for p in partitions}
 
-    config = uboot_config.read_text()
-    expected = {
-        "CONFIG_ENV_IS_IN_MMC": "y",
-        "CONFIG_ENV_REDUNDANT": "y",
-        "CONFIG_ENV_APPEND": "y",
-        "CONFIG_ENV_MMC_DEVICE_INDEX": "0",
-        "CONFIG_ENV_OFFSET": hex(first_offset),
-        "CONFIG_ENV_OFFSET_REDUND": hex(redundant_offset),
-        "CONFIG_ENV_SIZE": hex(ENV_SIZE),
-        "CONFIG_CMD_SAVEENV": "y",
-    }
-    for key, value in expected.items():
-        require(config_value(config, key).lower() == value.lower(),
-                f"{key} does not match expected value {value}")
-
-    fw_env = (ROOT / "buildroot-external/board/raspberrypi/rpi4/rootfs-overlay"
-              "/etc/fw_env.config").read_text().splitlines()
-    require(fw_env == [
-        f"/dev/disk/by-partlabel/bootstate 0x0000 {hex(ENV_SIZE)} 0x200",
-        f"/dev/disk/by-partlabel/bootstate {hex(ENV_SIZE)} {hex(ENV_SIZE)} 0x200",
-    ], "Linux fw_env.config does not match the two raw U-Boot copies")
-
-    data = bootstate_image.read_bytes()
-    copies = [data[:ENV_SIZE], data[ENV_SIZE:2 * ENV_SIZE]]
-    require(all(len(copy) == ENV_SIZE for copy in copies),
-            "bootstate image does not contain two full environment copies")
-    require(copies[0] == copies[1], "factory bootstate copies differ")
-    for index, copy in enumerate(copies):
-        expected_crc = int.from_bytes(copy[:4], "little")
-        require(zlib.crc32(copy[5:]) == expected_crc,
-                f"bootstate copy {index} has an invalid CRC")
-        require(copy[4] == 1, f"bootstate copy {index} has an unexpected initial flag")
-        for entry in (b"BOOT_ORDER=A B", b"BOOT_A_LEFT=1", b"BOOT_B_LEFT=0"):
-            require(entry in copy, f"bootstate copy {index} lacks {entry.decode()}")
+    autoboot = mcopy(image, offsets["boot"], "autoboot.txt").decode()
+    require("tryboot_a_b=1" in autoboot and autoboot.count("boot_partition=2") == 2,
+            "factory autoboot.txt does not commit slot A with no trial")
+    for slot, name, uuid in (
+        ("A", "kernel-a", "8d3d53e3-6d49-4c38-8349-aff6859e82fd"),
+        ("B", "kernel-b", "a3ec664e-32ce-4665-95ea-7ae90ce9aa20"),
+    ):
+        cmdline = mcopy(image, offsets[name], "cmdline.txt").decode()
+        require(f"rauc.slot={slot}" in cmdline and f"root=PARTUUID={uuid}" in cmdline,
+                f"slot {slot} cmdline.txt does not select its own root")
+        require("panic=10" in cmdline, f"slot {slot} cmdline.txt lacks panic=10")
+        require("cgroup_enable=memory" in cmdline,
+                f"slot {slot} cmdline.txt lacks cgroup_enable=memory (Docker memory limits)")
+        for needed in ("Image", "bcm2711-rpi-4-b.dtb", "config.txt", "start4.elf"):
+            mcopy(image, offsets[name], needed)
 
     system = (OUTPUT / "target/etc/rauc/system.conf").read_text()
     require(f"compatible={COMPATIBLE}" in system,
-            "factory RAUC compatibility identity is not bootstate-v2")
+            "factory RAUC compatibility identity is not tryboot-v1")
+    require("bootloader=custom" in system, "RAUC is not using the tryboot backend")
     info = json.loads(subprocess.check_output([
         str(OUTPUT / "host/bin/rauc"),
         f"--keyring={OUTPUT / 'target/etc/rauc/keyring.pem'}",
         "info", "--output-format=json", str(OUTPUT / "images/emonos-rpi4.raucb"),
     ], text=True))
     require(info["compatible"] == COMPATIBLE,
-            "Pi update bundle does not use the bootstate-v2 compatibility identity")
+            "Pi update bundle does not use the tryboot-v1 compatibility identity")
 
-    print("Pi redundant boot-state image and RAUC compatibility checks passed")
+    print("Pi tryboot image layout and RAUC compatibility checks passed")
 
 
 if __name__ == "__main__":

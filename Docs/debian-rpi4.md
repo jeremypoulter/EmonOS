@@ -25,8 +25,8 @@ Plan for the Debian image on Raspberry Pi 4, stacked on the tryboot design
 3. **RAUC wiring (done).** `bootloader=custom` with
    `common/ota/rauc-tryboot-backend` (compatible `emonos-debian-rpi4-tryboot-v1`),
    the Pi bundle (boot slot FAT image plus rootfs squashfs) with a
-   `post-install` hook naming each slot, the `emonos-reboot` wrapper and the
-   stale-trial reconcile service. See `Docs/rpi-tryboot-ab.md`. Unit tests run
+   `post-install` hook naming each slot (`emonos-cmdline`), and the
+   `emonos-tryboot` service shared with the Buildroot Pi image. See `Docs/rpi-tryboot-ab.md`. Unit tests run
    on the host; behaviour on the Pi is bench work.
 4. **Size report and bench.** First measurement (CI, 2026-12-08, current
    package set without the Beta modules): `rootfs.squashfs` is 156 MiB (zstd) in

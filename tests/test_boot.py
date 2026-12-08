@@ -4,14 +4,13 @@ import base64
 import json
 import os
 import subprocess
-import zlib
 from pathlib import Path
 
 import pytest
 
 from common import (
-    DEBIAN, TARGET_COMPATIBLE, app_check_command, console_log_text, data_partition_device,
-    disk_partition_count, save_report_file, summarize_console, wait_for_app,
+    TARGET_COMPATIBLE, app_check_command, console_log_text, save_report_file,
+    summarize_console, wait_for_app,
 )
 
 
@@ -51,11 +50,13 @@ def test_data_partition_type_matches_repart(target_name: str, repo_root: Path) -
     if not image.is_file():
         pytest.skip(f"build {target_name} first")
     table = subprocess.check_output(["sfdisk", "-d", str(image)], text=True)
-    partitions = [line for line in table.splitlines() if ".img" in line and " : " in line]
-    # The data partition is the last one (7 on most images, 6 on the Debian Pi).
-    assert f"type={expected}" in partitions[-1].lower()
-    for line in partitions[:-1]:
-        assert f"type={expected}" not in line.lower()
+    # x86 keeps kernel slots and bootstate; the Pi tryboot layout has no bootstate.
+    marker = ".img6 :" if target_name == "rpi4" else ".img7 :"
+    data = next(line for line in table.splitlines() if marker in line)
+    assert f"type={expected}" in data.lower()
+    for line in table.splitlines():
+        if ".img" in line and marker not in line:
+            assert f"type={expected}" not in line.lower()
 
 
 def test_pi_factory_data_image_is_compact(repo_root: Path) -> None:
@@ -69,43 +70,23 @@ def test_pi_factory_data_image_is_compact(repo_root: Path) -> None:
     assert data_image.stat().st_size > 1_200_000_000
     assert disk_image.stat().st_size < 4 * 1024**3
     table = subprocess.check_output(["sfdisk", "-d", str(disk_image)], text=True)
-    data = [line for line in table.splitlines() if ".img" in line and " : " in line][-1]
+    data = next(line for line in table.splitlines() if ".img6 :" in line)
     partition_bytes = int(data.split("size=")[1].split(",")[0].strip()) * 512
     assert partition_bytes >= data_image.stat().st_size
 
 
-def test_pi_bootstate_environment_offset(target_name: str, repo_root: Path) -> None:
-    """D8: Linux fw_setenv and U-Boot share both redundant 16 KiB copies."""
-    if target_name != "rpi4" or DEBIAN:
-        pytest.skip("only the Buildroot Pi uses the raw U-Boot environment")
-    config = repo_root / "buildroot-external/board/raspberrypi/rpi4/rootfs-overlay/etc/fw_env.config"
-    assert config.read_text().splitlines() == [
-        "/dev/disk/by-partlabel/bootstate 0x0000 0x4000 0x200",
-        "/dev/disk/by-partlabel/bootstate 0x4000 0x4000 0x200",
-    ]
-    image = repo_root / "output/rpi4/images/bootstate.img"
-    if not image.is_file():
-        pytest.skip("build the Pi image first")
-    with image.open("rb") as bootstate:
-        copies = [bootstate.read(0x4000), bootstate.read(0x4000)]
-    assert copies[0] == copies[1]
-    for environment in copies:
-        expected_crc = int.from_bytes(environment[:4], "little")
-        assert zlib.crc32(environment[5:]) == expected_crc
-        assert environment[4] == 1
-        assert b"BOOT_ORDER=A B" in environment
-
+def test_pi_tryboot_boot_partitions(target_name: str, repo_root: Path) -> None:
+    """Pi 4/5 A/B: partition 1 holds autoboot.txt, 2 and 3 are full boot slots."""
+    if target_name != "rpi4":
+        pytest.skip("only the Pi uses firmware tryboot")
     disk_image = repo_root / "output/rpi4/images/emonos-rpi4.img"
+    if not disk_image.is_file():
+        pytest.skip("build the Pi image first")
     table = json.loads(subprocess.check_output(
         ["sfdisk", "--json", str(disk_image)], text=True,
     ))["partitiontable"]
-    bootstate_partition = next(
-        entry for entry in table["partitions"] if entry.get("name") == "bootstate"
-    )
-    absolute_offset = bootstate_partition["start"] * table["sectorsize"]
-    uboot_config = (repo_root / "buildroot-external/board/raspberrypi/rpi4/uboot-squashfs.config").read_text()
-    assert f"CONFIG_ENV_OFFSET=0x{absolute_offset:08x}" in uboot_config
-    assert f"CONFIG_ENV_OFFSET_REDUND=0x{absolute_offset + 0x4000:08x}" in uboot_config
+    names = [entry.get("name") for entry in table["partitions"]]
+    assert names == ["boot", "kernel-a", "kernel-b", "system-a", "system-b", "data"]
 
 
 def test_targets_use_common_runtime(repo_root: Path) -> None:
@@ -269,7 +250,9 @@ def test_ab_layout(command, target_name: str) -> None:
     assert command.poll_until_success(
         "test -f /mnt/data/.preload.done", tries=150, timeout=600.0, sleepduration=4
     )
-    assert command.run_check("cat /sys/class/block/*/partition | wc -l") == [str(disk_partition_count(target_name))]
+    # x86: boot, kernel/system A/B, bootstate, data. Pi tryboot: no bootstate.
+    expected = "6" if target_name == "rpi4" else "7"
+    assert command.run_check("cat /sys/class/block/*/partition | wc -l") == [expected]
 
 
 @pytest.mark.timeout(180)
@@ -287,12 +270,13 @@ def test_persistent_identity_and_ssh(command, target_name: str) -> None:
         stored_id = command.run_check(
             "grub-editenv /mnt/boot/EFI/BOOT/grubenv list | sed -n 's/^MACHINE_ID=//p'"
         )[0]
-    elif DEBIAN:
-        # Pi tryboot has no bootloader environment: the ID is on the control
-        # partition and in the booted slot's cmdline.txt (see emonos-persist).
-        stored_id = command.run_check("cat /mnt/boot/machine-id")[0]
     else:
-        stored_id = command.run_check("fw_printenv -n MACHINE_ID")[0]
+        # Pi tryboot keeps the ID in the booted slot's cmdline.txt (emonos-cmdline).
+        stored_id = command.run_check(
+            "d=$(mktemp -d) && mount -o ro /dev/disk/by-partlabel/kernel-a \"$d\" "
+            "&& sed -n 's/.*systemd.machine_id=\\([0-9a-f]*\\).*/\\1/p' \"$d/cmdline.txt\"; "
+            "umount \"$d\"; rmdir \"$d\""
+        )[0]
     assert stored_id == machine_id
     command.run_check("mountpoint -q /etc/ssh")
     command.run_check("test -s /mnt/data/ssh/ssh_host_ed25519_key.pub")
@@ -304,7 +288,7 @@ def test_data_partition_growth(command, target_name: str) -> None:
     """D11: last data partition uses spare media capacity before mounting."""
     if target_name == "x86-64-vm" and not os.environ.get("EMONOS_QEMU_DISK_SIZE"):
         pytest.skip("set EMONOS_QEMU_DISK_SIZE=10G to test repart on a larger VM disk")
-    device = data_partition_device(target_name)
+    device = "vda7" if target_name == "x86-64-vm" else "mmcblk0p6"
     partition_sectors = int(command.run_check(f"cat /sys/class/block/{device}/size")[0])
     # Expect the grown data partition to exceed the 6 GiB runtime minimum.
     assert partition_sectors > 12582912

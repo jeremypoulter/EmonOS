@@ -1,7 +1,10 @@
 start_file=start4.elf
 fixup_file=fixup4.dat
-kernel=u-boot.bin
+kernel=Image
 enable_uart=1
 # Show firmware diagnostics while investigating early boot failures.
 uart_2ndstage=1
 arm_64bit=1
+# A trial slot that hangs only falls back if the hardware watchdog resets the
+# board, so the firmware must hand the watchdog to the kernel early.
+dtparam=watchdog=on

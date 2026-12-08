@@ -135,8 +135,12 @@ cp -a --remove-destination "$common/app/rootfs-overlay/." \
 # fw_env.config is for U-Boot's environment; the Pi's tryboot boot has none.
 rm -f "$root/etc/fw_env.config"
 if test "$board" = rpi4; then
-    cp -a --remove-destination "$here/rootfs-overlay-rpi4/." "$root/"
-    install -m 0755 "$common/ota/rauc-tryboot-backend" "$root/usr/libexec/rauc-tryboot-backend"
+    # The Buildroot Pi board's tryboot units (arm the trial at reboot, settle
+    # a fallen-back trial at boot) are plain systemd and shell, so share them.
+    tryboot=$here/../buildroot-external/board/raspberrypi/rpi4/rootfs-overlay
+    install -D -m 0755 "$tryboot/usr/libexec/emonos-tryboot" "$root/usr/libexec/emonos-tryboot"
+    install -D -m 0644 "$tryboot/etc/systemd/system/emonos-tryboot.service" "$root/etc/systemd/system/emonos-tryboot.service"
+    install -D -m 0644 "$tryboot/etc/systemd/system/rauc.service.d/tryboot.conf" "$root/etc/systemd/system/rauc.service.d/tryboot.conf"
 fi
 # prepare-target.sh reads the architecture from Buildroot's .config.
 case $board in
@@ -155,7 +159,7 @@ systemctl --root="$root" enable systemd-networkd systemd-resolved docker \
     emonos-first-boot.service emonos-preload.service emonos-app.service \
     emonos-persist.service emonos-health.service
 if test "$board" = rpi4; then
-    systemctl --root="$root" enable emonos-tryboot-reconcile.service
+    systemctl --root="$root" enable emonos-tryboot.service
 fi
 # Development only: passwordless root, matching the Buildroot variant.
 sed -i 's/^root:[^:]*:/root::/' "$root/etc/shadow"
@@ -208,7 +212,7 @@ rpi4)
         cp "$here/rpi/config.txt" "$slotdir/config.txt"
         # cgroup_enable: the Pi's device tree disables the memory controller,
         # which Docker needs. panic=10 resets a hung trial so tryboot falls back.
-        printf '%s\n' "console=ttyS0,115200 8250.nr_uarts=1 root=PARTUUID=$partuuid rootfstype=squashfs rootwait=30 ro panic=10 loglevel=3 cgroup_enable=memory cgroup_memory=1 rauc.slot=$(echo $slot | tr a-z A-Z) systemd.condition-first-boot=true" \
+        printf '%s\n' "console=ttyS0,115200 earlycon=bcm2835aux,mmio32,0xfe215040 8250.nr_uarts=1 root=PARTUUID=$partuuid rootfstype=squashfs rootwait=30 ro panic=10 cgroup_enable=memory cgroup_memory=1 rauc.slot=$(echo $slot | tr a-z A-Z) systemd.condition-first-boot=true" \
             > "$slotdir/cmdline.txt"
         find "$slotdir" -depth -print0 | xargs -0 -r touch -h -d "@$SOURCE_DATE_EPOCH"
         # 64 MiB: the firmware set is about half that. Fail rather than truncate.
@@ -235,7 +239,7 @@ rpi4)
     # bundle carries slot A's and install-check's post-install hook names the
     # target slot. The system slot is the squashfs as usual.
     cp --sparse=always "$images/boot-a.vfat" "$images/kernel.img"
-    EMONOS_KERNEL_POST_INSTALL=1 HOST_DIR=/usr TARGET_DIR=$root BUILD_DIR=$work BINARIES_DIR=$images \
+    HOST_DIR=/usr TARGET_DIR=$root BUILD_DIR=$work BINARIES_DIR=$images \
         "$common/ota/bundle.sh" "$board"
     ;;
 x86-64-vm)
