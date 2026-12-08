@@ -23,12 +23,12 @@ class _Handler(BaseHTTPRequestHandler):
 
     def _reply(self, status, body, name="-"):
         data = json.dumps(body).encode()
+        audit.info("%s %s op=%s status=%d", self.command, self.path, name, status)
         self.send_response(status)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(data)))
         self.end_headers()
         self.wfile.write(data)
-        audit.info("%s %s op=%s status=%d", self.command, self.path, name, status)
 
     def _authorised(self):
         return auth.check(self.server.token, self.headers.get("Authorization"))
