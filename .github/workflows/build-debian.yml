@@ -4,10 +4,10 @@ name: Build Debian image
 # `emonos-debian-<target>`. The Buildroot route is build-buildroot.yml. Tests
 # live in test.yml and consume either artifact.
 #
-# rpi4 builds only the arm64 root filesystem and boot files so far (#61), on a
-# native arm64 runner so that mkosi needs no emulation. It has no disk image,
-# bundle or tests yet, so it uploads `rootfs.squashfs`, `boot-files` and the
-# package list instead of the test bundle.
+# rpi4 builds the arm64 disk image (#61) on a native arm64 runner, so mkosi
+# and the Docker preload need no emulation. It has no bundle or tests yet, so
+# it uploads the compressed disk image, `rootfs.squashfs` and the package list
+# instead of the test bundle.
 #
 # Artifact layout is the same as the Buildroot one (ci/package-test-bundle.sh).
 
@@ -45,10 +45,10 @@ jobs:
           # This is an ephemeral GitHub-hosted runner; the SDKs are not needed.
           sudo rm -rf -- /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup
           df -h . "$RUNNER_TEMP" /var/lib/docker
-          # The x86 image is a 6 GiB data disk plus slots; the Pi build so far is
-          # a root filesystem and its squashfs.
+          # Both images carry a 6 GiB data disk with the preloaded containers; the Pi has
+          # smaller slots.
           gib=40
-          if test "$TARGET" = rpi4; then gib=10; fi
+          if test "$TARGET" = rpi4; then gib=25; fi
           required=$((gib * 1024 * 1024 * 1024))
           available=$(df --output=avail -B1 . | tail -1)
           if test "$available" -lt "$required"; then
@@ -72,18 +72,20 @@ jobs:
         if: inputs.target != 'rpi4'
         run: ci/package-test-bundle.sh "$TARGET" "$BUILD_DIR" "dist/emonos-debian-$TARGET"
 
-      - name: Collect the Pi root filesystem and boot files
+      - name: Collect the Pi disk image
         if: inputs.target == 'rpi4'
         run: |
           images="$BUILD_DIR/images"
-          mkdir -p "dist/emonos-debian-$TARGET"
-          cp -a "$images/rootfs.squashfs" "$images/boot-files" "$images/packages.txt" \
-            "dist/emonos-debian-$TARGET/"
+          out="dist/emonos-debian-$TARGET"
+          mkdir -p "$out"
+          # The 6 GiB data disk is mostly empty; compress for the artifact.
+          zstd -T0 -3 -q "$images/emonos-$TARGET.img" -o "$out/emonos-$TARGET.img.zst"
+          cp "$images/rootfs.squashfs" "$images/packages.txt" "$out/"
+          sfdisk -d "$images/emonos-$TARGET.img" | tee "$out/partitions.sfdisk"
           {
             echo '### Debian rpi4 sizes'
             echo '```'
-            du -b "$images/rootfs.squashfs"
-            du -sb "$images/boot-files" "$images/boot-files/kernel8.img" "$images/boot-files/initrd.img"
+            du -b "$images/rootfs.squashfs" "$images/emonos-$TARGET.img" "$out/emonos-$TARGET.img.zst"
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 

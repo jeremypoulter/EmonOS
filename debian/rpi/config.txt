@@ -1,0 +1,7 @@
+# Raspberry Pi 4 firmware configuration, copied into both boot slots.
+arm_64bit=1
+kernel=kernel8.img
+# The initramfs loads the squashfs module before the root filesystem mounts.
+initramfs initrd.img followkernel
+enable_uart=1
+disable_splash=1

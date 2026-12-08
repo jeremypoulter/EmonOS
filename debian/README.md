@@ -36,9 +36,9 @@ which 1.13 rejects and both versions infer from the `.img` file names.
 
 ## Raspberry Pi 4 (work in progress, #61)
 
-`make VARIANT=debian emonos_rpi4` builds an arm64 root filesystem
-(`rootfs.squashfs`) and the boot slot files (`boot-files/`). There is no disk
-image, bundle or test yet; see `Docs/debian-rpi4.md` for the remaining slices.
+`make VARIANT=debian emonos_rpi4` builds a flashable disk image
+(`images/emonos-rpi4.img`). A/B updates, the RAUC bundle and tests are not
+wired yet; see `Docs/debian-rpi4.md` for the remaining slices.
 
 - Build it on an arm64 host (CI uses `ubuntu-24.04-arm`); the builder image
   and mkosi run natively there.
