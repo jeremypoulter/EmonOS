@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from common import TARGET_COMPATIBLE
+from common import TARGET_COMPATIBLE, boot_announcement
 from power_cut import (complete_guest_triggered_power_cut, cut_qemu_power,
                        pi_power_state, restore_qemu_power)
 from test_rauc import active_slot_hashes, target_file_hash, target_rauc_json
@@ -224,7 +224,7 @@ def run_interrupted_pi_install(command, target, target_name: str) -> None:
     )
     evidence["observed_copy_progress"] = int(stage_match.group(1))
     evidence.update(complete_guest_triggered_power_cut())
-    command.console.expect("Booting Slot A", timeout=300)
+    command.console.expect(boot_announcement(target_name, "A"), timeout=300)
     command.console.expect("emonos login: ", timeout=300)
     command.console.sendline("")
     target.activate(command)

@@ -9,7 +9,7 @@ import subprocess
 from pathlib import Path
 
 import pytest
-from common import TARGET_COMPATIBLE, app_check_command
+from common import TARGET_COMPATIBLE, app_check_command, boot_announcement, reboot_command
 
 
 def target_rauc_json(command, arguments: str) -> dict:
@@ -233,10 +233,10 @@ def test_update_round_trip(command, target, target_name: str) -> None:
     assert installed["booted"] == "A" and installed["boot_primary"] == "kernel.1"
     command.run_check(f"test -z \"$(systemctl --failed --no-pager --no-legend --plain)\"")
     command.run_check("sync")
-    command.console.sendline("systemctl reboot")
+    command.console.sendline(reboot_command(target_name))
     target.deactivate(command)
-    # Serial announcement comes from GRUB/U-Boot, before systemd login.
-    command.console.expect("Booting Slot B", timeout=180)
+    # GRUB/U-Boot announce the slot on the serial console before systemd login.
+    command.console.expect(boot_announcement(target_name, "B"), timeout=180)
     command.console.expect("emonos login: ", timeout=180)
     command.console.sendline("")
     target.activate(command)

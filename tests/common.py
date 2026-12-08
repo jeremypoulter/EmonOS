@@ -22,6 +22,23 @@ def disk_partition_count(target_name: str) -> int:
     return 6 if DEBIAN and target_name == "rpi4" else 7
 
 
+def reboot_command(target_name: str) -> str:
+    """Debian's Pi starts a pending A/B trial only through emonos-reboot (`0 tryboot`)."""
+    return "emonos-reboot" if DEBIAN and target_name == "rpi4" else "systemctl reboot"
+
+
+def boot_announcement(target_name: str, slot: str) -> str:
+    """Console text that shows the machine restarted, before systemd's login prompt.
+
+    GRUB and U-Boot print the slot they chose. The Debian Pi's firmware boots
+    the slot without a message, so wait for the initramfs's first line; the
+    slot itself is checked in the running system after login.
+    """
+    if DEBIAN and target_name == "rpi4":
+        return "Loading, please wait"
+    return f"Booting Slot {slot}"
+
+
 def data_partition_device(target_name: str) -> str:
     """Block device name of the data partition, which is always the last one."""
     prefix = "vda" if target_name == "x86-64-vm" else "mmcblk0p"

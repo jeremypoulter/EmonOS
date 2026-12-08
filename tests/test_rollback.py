@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 
 from test_rauc import active_slot_hashes, target_file_hash, target_rauc_json
-from common import TARGET_COMPATIBLE, app_check_command
+from common import TARGET_COMPATIBLE, app_check_command, boot_announcement, reboot_command
 
 
 def read_record(command, path: str) -> dict:
@@ -31,17 +31,20 @@ def wait_for_commit(command) -> dict:
     return record
 
 
-def reboot_into(command, target, slot: str, *, autonomous: bool = False) -> None:
+def reboot_into(command, target, slot: str, *, autonomous: bool = False,
+                target_name: str = "x86-64-vm") -> None:
     if not autonomous:
         command.run_check("sync")
-        command.console.sendline("systemctl reboot")
+        command.console.sendline(reboot_command(target_name))
     target.deactivate(command)
-    command.console.expect(f"Booting Slot {slot}", timeout=420 if autonomous else 180)
+    command.console.expect(boot_announcement(target_name, slot), timeout=420 if autonomous else 180)
     command.console.expect("emonos login: ", timeout=180)
     # Redraw login and let ShellDriver handle it. Manual root login bypasses
     # its post-login kernel-console silencing and prompt-settle path.
     command.console.sendline("")
     target.activate(command)
+    # Not every bootloader announces its choice, so confirm the slot here.
+    command.run_check(f"grep -q 'rauc.slot={slot}' /proc/cmdline")
 
 
 def prepare_update(command, target_name: str, host_path: str, version: str) -> dict:
@@ -156,12 +159,12 @@ def test_healthy_update_commits_and_reboots(command, target, target_name: str) -
     if os.environ.get("EMONOS_RUN_COMMIT_TEST") != "1":
         pytest.skip("set EMONOS_RUN_COMMIT_TEST=1 for a healthy update and two reboots")
     original = prepare_update(command, target_name, os.environ["EMONOS_WP7_BUNDLE_HOST"], "0.2.0")
-    reboot_into(command, target, "B")
+    reboot_into(command, target, "B", target_name=target_name)
     record = wait_for_commit(command)
     assert record["slot"] == "B" and record["version"] == "0.2.0"
     assert target_rauc_json(command, "status --output-format=json")["boot_primary"] == "kernel.1"
     assert_preserved(command, original)
-    reboot_into(command, target, "B")
+    reboot_into(command, target, "B", target_name=target_name)
     assert wait_for_commit(command)["slot"] == "B"
     assert command.run_check("cat /usr/lib/emonos/version") == ["0.2.0"]
     assert_preserved(command, original)
@@ -170,7 +173,7 @@ def test_healthy_update_commits_and_reboots(command, target, target_name: str) -
     # when requested so the broken-B test can follow without a reflash.
     if os.environ.get("EMONOS_WP7_RESTORE_A") == "1":
         command.run_check("rauc status mark-active kernel.0")
-        reboot_into(command, target, "A")
+        reboot_into(command, target, "A", target_name=target_name)
         assert wait_for_commit(command)["slot"] == "A"
         assert command.run_check("cat /usr/lib/emonos/version") == ["0.1.0"]
         assert_preserved(command, original)
@@ -182,13 +185,13 @@ def test_broken_update_rolls_back_autonomously(command, target, target_name: str
     if os.environ.get("EMONOS_RUN_ROLLBACK_TEST") != "1":
         pytest.skip("set EMONOS_RUN_ROLLBACK_TEST=1 to install the broken app bundle")
     original = prepare_update(command, target_name, os.environ["EMONOS_WP7_BUNDLE_HOST"], "0.2.0-broken")
-    reboot_into(command, target, "B")
+    reboot_into(command, target, "B", target_name=target_name)
     assert command.run_check("cat /usr/lib/emonos/version") == ["0.2.0-broken"]
     assert command.poll_until_success("systemctl is-failed --quiet emonos-app.service", tries=20,
                                       timeout=40.0, sleepduration=2)
     failed_boot_id = command.run_check("cat /proc/sys/kernel/random/boot_id")[0]
     # No host/client reboot request: the shipped health monitor must cause it.
-    reboot_into(command, target, "A", autonomous=True)
+    reboot_into(command, target, "A", autonomous=True, target_name=target_name)
     if target_name == "x86-64-vm":
         # A hardware-watchdog reset of a stalled trial boot also lands in A,
         # but without the monitor's verdict (issue #103). QEMU's i6300ESB
