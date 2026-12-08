@@ -1,0 +1,14 @@
+[Unit]
+Description=Drop a stale pending tryboot trial
+After=mnt-boot.mount
+RequiresMountsFor=/mnt/boot
+Before=emonos-health.service rauc.service
+DefaultDependencies=no
+After=local-fs.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/rauc-tryboot-backend reconcile
+
+[Install]
+WantedBy=multi-user.target

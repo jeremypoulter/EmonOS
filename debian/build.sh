@@ -136,6 +136,7 @@ cp -a --remove-destination "$common/app/rootfs-overlay/." \
 rm -f "$root/etc/fw_env.config"
 if test "$board" = rpi4; then
     cp -a --remove-destination "$here/rootfs-overlay-rpi4/." "$root/"
+    install -m 0755 "$common/ota/rauc-tryboot-backend" "$root/usr/libexec/rauc-tryboot-backend"
 fi
 # prepare-target.sh reads the architecture from Buildroot's .config.
 case $board in
@@ -153,6 +154,9 @@ systemctl --root="$root" enable systemd-networkd systemd-resolved docker \
     mnt-data.mount var-lib-docker.mount var-lib-containerd.mount var.mount mnt-boot.mount etc-ssh.mount \
     emonos-first-boot.service emonos-preload.service emonos-app.service \
     emonos-persist.service emonos-health.service
+if test "$board" = rpi4; then
+    systemctl --root="$root" enable emonos-tryboot-reconcile.service
+fi
 # Development only: passwordless root, matching the Buildroot variant.
 sed -i 's/^root:[^:]*:/root::/' "$root/etc/shadow"
 
@@ -192,7 +196,7 @@ rpi4)
 
     # 5. One FAT image per boot slot, plus the control partition that holds
     # autoboot.txt. Each slot is self-contained and names its own root.
-    # (Docs/rpi-tryboot-ab.md). The RAUC bundle and backend wiring are slice 3.
+    # (Docs/rpi-tryboot-ab.md).
     for slot in a b; do
         case $slot in
         a) partuuid=8d3d53e3-6d49-4c38-8349-aff6859e82fd volid=454d4f41 ;;
@@ -204,7 +208,7 @@ rpi4)
         cp "$here/rpi/config.txt" "$slotdir/config.txt"
         # cgroup_enable: the Pi's device tree disables the memory controller,
         # which Docker needs. panic=10 resets a hung trial so tryboot falls back.
-        printf '%s\n' "console=ttyS0,115200 8250.nr_uarts=1 root=PARTUUID=$partuuid rootfstype=squashfs rootwait=30 ro panic=10 loglevel=3 cgroup_enable=memory cgroup_memory=1 rauc.slot=$(echo $slot | tr a-z A-Z)" \
+        printf '%s\n' "console=ttyS0,115200 8250.nr_uarts=1 root=PARTUUID=$partuuid rootfstype=squashfs rootwait=30 ro panic=10 loglevel=3 cgroup_enable=memory cgroup_memory=1 rauc.slot=$(echo $slot | tr a-z A-Z) systemd.condition-first-boot=true" \
             > "$slotdir/cmdline.txt"
         find "$slotdir" -depth -print0 | xargs -0 -r touch -h -d "@$SOURCE_DATE_EPOCH"
         # 64 MiB: the firmware set is about half that. Fail rather than truncate.
@@ -223,6 +227,14 @@ rpi4)
     truncate -s 16M "$images/control.vfat"
     mkfs.vfat -F 16 -n EMONCTL -i 454d4f43 "$images/control.vfat" >/dev/null
     mcopy -s -p -m -i "$images/control.vfat" "$ctl"/* ::
+
+    # 6. Signed RAUC bundle. Both boot slots are the same FAT image, so the
+    # bundle carries slot A's and install-check's post-install hook names the
+    # target slot. The system slot is the squashfs as usual.
+    cp --sparse=always "$images/boot-a.vfat" "$images/kernel.img"
+    EMONOS_KERNEL_POST_INSTALL=1 HOST_DIR=/usr TARGET_DIR=$root BUILD_DIR=$work BINARIES_DIR=$images \
+        "$common/ota/bundle.sh" "$board"
+    rm -f "$images/kernel.img"
     ;;
 x86-64-vm)
     # 3. Kernel slot: kernel plus an initrd, because squashfs is a module here.

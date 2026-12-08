@@ -75,6 +75,12 @@ def test_target_config_and_public_only_keyring(tmp_path, architecture, board, ba
     }
     subprocess.run([str(OTA / "prepare-target.sh"), str(target)], env=environment, check=True)
     content = (target / "etc/rauc/system.conf").read_text()
+    if variant == "debian" and board == "rpi4":
+        # The Debian Pi boots with the firmware's tryboot, not U-Boot.
+        compatible, backend = "emonos-rpi4-tryboot-v1", "custom"
+        assert "bootloader-custom-backend=/usr/libexec/rauc-tryboot-backend" in content
+    else:
+        assert "bootloader-custom-backend" not in content
     if variant == "debian":
         compatible = compatible.replace("emonos-", "emonos-debian-", 1)
     assert f"compatible={compatible}" in content

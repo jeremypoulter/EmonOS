@@ -1,8 +1,8 @@
 #!/bin/sh
-# Pi tryboot boards have no bootloader environment, so keep the machine ID on
-# the control partition (mounted at /mnt/boot). Nothing feeds it back into the
-# kernel command line yet (#61 slice 3), so every boot still generates a new
-# ID and takes the first-boot path; this only records the latest one.
+# Pi tryboot boards have no bootloader environment. Keep the machine ID on
+# the control partition (/mnt/boot/machine-id, used when an update writes the
+# other slot) and in the booted slot's cmdline.txt, so the next boot reuses it
+# instead of treating itself as a first boot.
 set -eu
 
 machine_id=$(cat /etc/machine-id)
@@ -11,6 +11,25 @@ printf '%s\n' "$machine_id" | grep -Eq '^[0-9a-f]{32}$' || {
     exit 1
 }
 mountpoint -q /mnt/boot
-file=/mnt/boot/machine-id
-printf '%s\n' "$machine_id" > "$file"
+printf '%s\n' "$machine_id" > /mnt/boot/machine-id.new
+sync /mnt/boot/machine-id.new
+mv -f /mnt/boot/machine-id.new /mnt/boot/machine-id
+
+case " $(cat /proc/cmdline) " in
+*" systemd.machine_id=$machine_id "*) sync; exit 0 ;;
+esac
+slot=$(sed -n 's/.*rauc\.slot=\([AB]\).*/\1/p' /proc/cmdline)
+case "$slot" in
+A) device=/dev/disk/by-partlabel/kernel-a ;;
+B) device=/dev/disk/by-partlabel/kernel-b ;;
+*) echo "No rauc.slot on the kernel command line" >&2; exit 1 ;;
+esac
+dir=$(mktemp -d)
+mount -t vfat "$device" "$dir"
+trap 'umount "$dir"; rmdir "$dir"' EXIT
+cmdline=$(sed -e 's/ systemd\.condition-first-boot=true//' \
+    -e 's/ systemd\.machine_id=[0-9a-f]*//' "$dir/cmdline.txt")
+printf '%s systemd.machine_id=%s\n' "$cmdline" "$machine_id" > "$dir/cmdline.txt.new"
+sync
+mv -f "$dir/cmdline.txt.new" "$dir/cmdline.txt"
 sync

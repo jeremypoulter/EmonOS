@@ -101,3 +101,27 @@ def test_inline_comments_in_autoboot_are_ignored(ctl):
         "[all]\ntryboot_a_b=1\nboot_partition=2     # committed\n[tryboot]\nboot_partition=3  # trial\n"
     )
     assert run(ctl, "get-primary") == "A"
+
+
+def test_reconcile_clears_a_stale_trial_after_a_plain_reboot(ctl):
+    run(ctl, "set-primary", "B")
+    assert (ctl / "emonos-pending").exists()
+    # Booted A (the committed slot) although B was pending: B never ran.
+    run(ctl, "reconcile", booted="A")
+    assert not (ctl / "emonos-pending").exists()
+    assert run(ctl, "get-primary") == "A"
+    assert run(ctl, "get-state", "B") == "bad"
+    assert "boot_partition=3" not in (ctl / "autoboot.txt").read_text()
+
+
+def test_reconcile_keeps_a_trial_that_is_running(ctl):
+    run(ctl, "set-primary", "B")
+    run(ctl, "reconcile", booted="B")
+    assert (ctl / "emonos-pending").exists()
+    assert run(ctl, "get-primary") == "B"
+
+
+def test_reconcile_without_a_pending_trial_does_nothing(ctl):
+    before = (ctl / "autoboot.txt").read_text()
+    run(ctl, "reconcile", booted="A")
+    assert (ctl / "autoboot.txt").read_text() == before

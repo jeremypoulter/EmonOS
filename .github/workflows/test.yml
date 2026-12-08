@@ -97,7 +97,7 @@ jobs:
         run: sudo apt-get install --yes qemu-system-x86 ovmf
 
       - name: Test host-side helpers
-        run: python -m pytest -q tests/test_qemu_launcher.py tests/test_docker_archive.py tests/test_ota_scripts.py tests/test_flash_script.py tests/test_health.py tests/test_preload.py tests/test_ci_evidence.py tests/test_rpi_boot_lock.py
+        run: python -m pytest -q tests/test_qemu_launcher.py tests/test_docker_archive.py tests/test_ota_scripts.py tests/test_flash_script.py tests/test_health.py tests/test_preload.py tests/test_ci_evidence.py tests/test_rpi_boot_lock.py tests/test_tryboot_backend.py tests/test_tryboot_hooks.py
 
       - name: Reject update tests on hardware
         if: inputs.update_tests && inputs.mode == 'hardware'

@@ -21,11 +21,20 @@ esac
 case "$version" in
     ''|*[!a-zA-Z0-9._+-]*) echo 'Invalid EmonOS version' >&2; exit 1 ;;
 esac
+handler=
 if grep -qx 'BR2_x86_64=y' "$BR2_CONFIG"; then
     board=x86-64-vm
     compatible=emonos-x86-64-vm
     bootloader=grub
     options='grubenv=/mnt/boot/EFI/BOOT/grubenv'
+elif grep -qx 'BR2_aarch64=y' "$BR2_CONFIG" && [ "${EMONOS_VARIANT:-buildroot}" = debian ]; then
+    # Debian Pi 4/5 boot with the firmware's tryboot A/B, not U-Boot
+    # (Docs/rpi-tryboot-ab.md). RAUC has no tryboot backend of its own.
+    board=rpi4
+    compatible=emonos-rpi4-tryboot-v1
+    bootloader=custom
+    options=
+    handler='bootloader-custom-backend=/usr/libexec/rauc-tryboot-backend'
 elif grep -qx 'BR2_aarch64=y' "$BR2_CONFIG"; then
     board=rpi4
     # The shared Pi boot script is frozen across RAUC updates. Bump the
@@ -53,6 +62,12 @@ mkdir -p "$target/etc/rauc" "$target/usr/lib/emonos"
 install -m 0644 "$keys/dev-cert.pem" "$target/etc/rauc/keyring.pem"
 sed -e "s/@COMPATIBLE@/$compatible/" -e "s/@BOOTLOADER@/$bootloader/" \
     -e "s|@BOOTLOADER_OPTIONS@|$options|" "$directory/system.conf.in" > "$target/etc/rauc/system.conf"
+# Only the custom bootloader has a handler; drop the empty placeholder line.
+if [ -n "$handler" ]; then
+    sed -i "s|^@BOOTLOADER_HANDLER@\$|$handler|" "$target/etc/rauc/system.conf"
+else
+    sed -i '/^@BOOTLOADER_HANDLER@$/d' "$target/etc/rauc/system.conf"
+fi
 printf '%s\n' "$version" > "$target/usr/lib/emonos/version"
 cat > "$target/usr/lib/os-release" <<EOF
 NAME=EmonOS

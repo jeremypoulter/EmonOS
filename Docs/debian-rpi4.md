@@ -20,13 +20,14 @@ Plan for the Debian image on Raspberry Pi 4, stacked on the tryboot design
    `cmdline.txt` naming the slot and its root `PARTUUID`), `system-a`/`system-b`
    (512 MiB squashfs) and `data` (6 GiB ext4 with the preloaded containers).
    The factory `autoboot.txt` commits slot A. The recipe is `debian/rpi/genimage.cfg`.
-   Output: `emonos-rpi4.img`. The first thing to flash and boot; A/B updates
-   are not wired yet. Known gaps for the bench: the machine ID is not fed back
-   into the command line (every boot is a first boot), and the memory cgroup
+   Output: `emonos-rpi4.img`. Known gap for the bench: the memory cgroup
    arguments in `cmdline.txt` are untested.
-3. **RAUC wiring.** `bootloader=custom` with `common/ota/rauc-tryboot-backend`,
-   FAT boot-slot bundle images, the `reboot '0 tryboot'` wrapper, and clearing
-   a stale pending flag after power loss.
+3. **RAUC wiring (done).** `bootloader=custom` with
+   `common/ota/rauc-tryboot-backend` (compatible `emonos-debian-rpi4-tryboot-v1`),
+   the Pi bundle (boot slot FAT image plus rootfs squashfs) with a
+   `post-install` hook naming each slot, the `emonos-reboot` wrapper and the
+   stale-trial reconcile service. See `Docs/rpi-tryboot-ab.md`. Unit tests run
+   on the host; behaviour on the Pi is bench work.
 4. **Size report and bench.** Slot size with the full Beta package set (#65).
    Tests T2 to T8 run on Jeremy's Pi bench; CI covers build and host tests only.
 
@@ -35,7 +36,5 @@ Plan for the Debian image on Raspberry Pi 4, stacked on the tryboot design
 - The Pi OS kernel builds MMC, ext4, vfat, xHCI and the watchdog in, but
   squashfs and overlayfs are modules, so the boot slot has an initramfs holding
   `squashfs` (answered in slice 1).
-- `prepare-target.sh` still selects the U-Boot RAUC backend for aarch64; slice 3
-  switches it to the tryboot backend.
 - Docker preload for arm64 needs `--platform linux/arm64` pulls; the native
   arm64 runner makes that fast (slice 2).

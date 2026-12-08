@@ -1,6 +1,41 @@
 #!/bin/sh
 set -eu
-test "${1:-}" = install-check || exit 1
+case "${1:-}" in
+install-check) ;;
+slot-post-install)
+    # Only the Raspberry Pi tryboot bundle enables this hook. Every boot slot
+    # is the same FAT image, so name the slot's root and slot after the write.
+    [ "${RAUC_SLOT_CLASS:-}" = kernel ] || exit 0
+    case "${RAUC_SLOT_BOOTNAME:-}" in
+    A) partuuid=8d3d53e3-6d49-4c38-8349-aff6859e82fd ;;
+    B) partuuid=a3ec664e-32ce-4665-95ea-7ae90ce9aa20 ;;
+    *) echo "Unknown boot slot '${RAUC_SLOT_BOOTNAME:-}'" >&2; exit 1 ;;
+    esac
+    mount_dir=${EMONOS_SLOT_MOUNT:-}
+    if [ -z "$mount_dir" ]; then
+        mount_dir=$(mktemp -d)
+        mount -t vfat "$RAUC_SLOT_DEVICE" "$mount_dir"
+        trap 'umount "$mount_dir"; rmdir "$mount_dir"' EXIT
+    fi
+    cmdline=$(sed -e "s/ rauc\.slot=[A-Z]*/ rauc.slot=$RAUC_SLOT_BOOTNAME/" \
+        -e "s/ root=PARTUUID=[0-9a-f-]*/ root=PARTUUID=$partuuid/" \
+        -e 's/ systemd\.condition-first-boot=true//' \
+        -e 's/ systemd\.machine_id=[0-9a-f]*//' "$mount_dir/cmdline.txt")
+    # Carry the device's machine ID into the new slot (see emonos-persist).
+    machine_id=$(cat "${EMONOS_MACHINE_ID_FILE:-/mnt/boot/machine-id}" 2>/dev/null || true)
+    if printf '%s\n' "$machine_id" | grep -Eq '^[0-9a-f]{32}$'; then
+        cmdline="$cmdline systemd.machine_id=$machine_id"
+    else
+        cmdline="$cmdline systemd.condition-first-boot=true"
+    fi
+    printf '%s\n' "$cmdline" > "$mount_dir/cmdline.txt.new"
+    sync
+    mv -f "$mount_dir/cmdline.txt.new" "$mount_dir/cmdline.txt"
+    sync
+    exit 0
+    ;;
+*) exit 1 ;;
+esac
 if [ -z "${RAUC_SYSTEM_COMPATIBLE:-}" ] || \
     [ "$RAUC_SYSTEM_COMPATIBLE" != "${RAUC_MF_COMPATIBLE:-}" ]; then
     echo 'Bundle is not compatible with this EmonOS board' >&2

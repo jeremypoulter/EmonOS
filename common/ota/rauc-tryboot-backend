@@ -15,12 +15,13 @@
 #
 # RAUC calls: get-primary | set-primary <slot> | get-state <slot> |
 #             set-state <slot> good|bad | get-current
+# Also: reconcile, run early on every boot (see emonos-tryboot-reconcile).
 #
 # EMONOS_BOOT_CONTROL is the directory holding autoboot.txt (default
-# /mnt/boot-control); EMONOS_CMDLINE overrides /proc/cmdline for tests.
+# /mnt/boot); EMONOS_CMDLINE overrides /proc/cmdline for tests.
 set -eu
 
-ctl=${EMONOS_BOOT_CONTROL:-/mnt/boot-control}
+ctl=${EMONOS_BOOT_CONTROL:-/mnt/boot}
 cmdline=${EMONOS_CMDLINE:-/proc/cmdline}
 autoboot=$ctl/autoboot.txt
 pending=$ctl/emonos-pending
@@ -146,8 +147,20 @@ case "${1:-}" in
     get-current)
         current
         ;;
+    reconcile)
+        # A pending trial that did not boot (the trial slot failed and the
+        # firmware fell back, or someone rebooted without `0 tryboot`) leaves a
+        # stale flag. Drop it so get-primary reports what is really committed.
+        if [ -e "$pending" ] && [ "$(current)" = "$(committed)" ]; then
+            stale=$(trial)
+            if [ "$stale" != "$(committed)" ]; then : > "$(bad_file "$stale")"; fi
+            write_autoboot "$(committed)" "$(committed)"
+            rm -f "$pending"
+            sync
+        fi
+        ;;
     *)
-        echo "usage: $0 get-primary|set-primary SLOT|get-state SLOT|set-state SLOT good|bad|get-current" >&2
+        echo "usage: $0 get-primary|set-primary SLOT|get-state SLOT|set-state SLOT good|bad|get-current|reconcile" >&2
         exit 1
         ;;
 esac

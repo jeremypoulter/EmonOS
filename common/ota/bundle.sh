@@ -16,6 +16,11 @@ cp --sparse=always "$images/system.img" "$stage/rootfs.img"
 install -m 0755 "$directory/install-check" "$stage/install-check"
 sed -e "s/@COMPATIBLE@/$compatible/" -e "s/@VERSION@/$version/" \
     "$directory/manifest.raucm.in" > "$stage/manifest.raucm"
+# Raspberry Pi tryboot: every boot slot is the same FAT image, so install-check
+# also rewrites the slot name and root in cmdline.txt after the write.
+if [ "${EMONOS_KERNEL_POST_INSTALL:-}" = 1 ]; then
+    sed -i '/^\[image\.kernel\]/a hooks=post-install' "$stage/manifest.raucm"
+fi
 find "$stage" -depth -print0 | xargs -0 -r touch -h -d "@$SOURCE_DATE_EPOCH"
 bundle="$images/emonos-$board.raucb"
 temporary="$images/.emonos-$board.raucb"

@@ -63,11 +63,24 @@ service (`emonos-health`) calls the same mark-good path it uses on x86.
 
 ## Reboot into the trial
 
-After an install, something must run `reboot '0 tryboot'` instead of a plain
-reboot, based on the `emonos-pending` flag. That wrapper is not written yet. If
-a plain reboot happens while the flag is set, the committed slot boots; the
-update flow should then notice the stale flag and retry or clear it. Both
-points are open for the implementation.
+After an install, `emonos-reboot` (Debian Pi image) runs
+`systemctl reboot --reboot-argument='0 tryboot'` when `emonos-pending` exists,
+and a plain reboot otherwise. A plain reboot while a trial is pending boots the
+committed slot; `emonos-tryboot-reconcile.service` then runs early in every
+boot, sees the booted slot is the committed one, marks the trial slot bad and
+clears the flag (`rauc-tryboot-backend reconcile`). The same path handles a
+trial that panicked and fell back.
+
+## Slot identity
+
+Both boot slots hold the same FAT image, so a bundle carries one `kernel.img`.
+The bundle's `post-install` hook (`common/ota/install-check`) rewrites
+`rauc.slot=` and `root=PARTUUID=` in the freshly written slot's `cmdline.txt`
+and copies in the device's machine ID. `emonos-persist` keeps that ID in
+`/mnt/boot/machine-id` and in the booted slot's `cmdline.txt`, replacing the
+GRUB/U-Boot environment the other boards use. A power cut between the image
+write and the hook leaves a slot with the wrong root, but RAUC has not made it
+primary yet, so the committed slot still boots.
 
 ## Requirements and risks
 

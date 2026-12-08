@@ -1,0 +1,11 @@
+#!/bin/sh
+# Reboot, starting the pending trial slot once if an update left one.
+# The Pi firmware only honours the A/B trial after `reboot '0 tryboot'`; a
+# plain reboot returns to the committed slot (Docs/rpi-tryboot-ab.md).
+set -eu
+ctl=${EMONOS_BOOT_CONTROL:-/mnt/boot}
+reboot=${EMONOS_REBOOT_COMMAND:-systemctl}
+if [ -e "$ctl/emonos-pending" ]; then
+    exec "$reboot" reboot --reboot-argument='0 tryboot'
+fi
+exec "$reboot" reboot
