@@ -90,7 +90,16 @@ jobs:
       target: rpi4
       fixtures: false
 
-  # Debian has no rpi4 image yet; add it to this matrix when it exists.
+  # Debian rpi4 builds the root filesystem and boot files only (#61); it has no
+  # disk image or tests yet. It runs on a native arm64 runner.
+  build-debian-rpi4:
+    name: Build debian rpi4
+    needs: lint
+    uses: ./.github/workflows/build-debian.yml
+    with:
+      target: rpi4
+      fixtures: false
+
   build-debian-x86-64-vm:
     name: Build debian x86-64-vm
     needs: lint

@@ -4,8 +4,10 @@ name: Build Debian image
 # `emonos-debian-<target>`. The Buildroot route is build-buildroot.yml. Tests
 # live in test.yml and consume either artifact.
 #
-# Only x86-64-vm exists on this route so far; the Makefile rejects
-# VARIANT=debian for rpi4 until that image is implemented.
+# rpi4 builds only the arm64 root filesystem and boot files so far (#61), on a
+# native arm64 runner so that mkosi needs no emulation. It has no disk image,
+# bundle or tests yet, so it uploads `rootfs.squashfs`, `boot-files` and the
+# package list instead of the test bundle.
 #
 # Artifact layout is the same as the Buildroot one (ci/package-test-bundle.sh).
 
@@ -27,7 +29,7 @@ permissions:
 jobs:
   build:
     name: Build debian ${{ inputs.target }}
-    runs-on: ubuntu-24.04
+    runs-on: ${{ inputs.target == 'rpi4' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
     timeout-minutes: 120
     env:
       TARGET: ${{ inputs.target }}
@@ -43,10 +45,14 @@ jobs:
           # This is an ephemeral GitHub-hosted runner; the SDKs are not needed.
           sudo rm -rf -- /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup
           df -h . "$RUNNER_TEMP" /var/lib/docker
-          required=$((40 * 1024 * 1024 * 1024))
+          # The x86 image is a 6 GiB data disk plus slots; the Pi build so far is
+          # a root filesystem and its squashfs.
+          gib=40
+          if test "$TARGET" = rpi4; then gib=10; fi
+          required=$((gib * 1024 * 1024 * 1024))
           available=$(df --output=avail -B1 . | tail -1)
           if test "$available" -lt "$required"; then
-            echo "EmonOS needs at least 40 GiB free for a clean debian $TARGET build;" \
+            echo "EmonOS needs at least $gib GiB free for a clean debian $TARGET build;" \
               "only $((available / 1024 / 1024 / 1024)) GiB is available." >&2
             exit 1
           fi
@@ -63,7 +69,23 @@ jobs:
           ln -sfn work/rootfs "$BUILD_DIR/target"
 
       - name: Package the factory image for the test workflow
+        if: inputs.target != 'rpi4'
         run: ci/package-test-bundle.sh "$TARGET" "$BUILD_DIR" "dist/emonos-debian-$TARGET"
+
+      - name: Collect the Pi root filesystem and boot files
+        if: inputs.target == 'rpi4'
+        run: |
+          images="$BUILD_DIR/images"
+          mkdir -p "dist/emonos-debian-$TARGET"
+          cp -a "$images/rootfs.squashfs" "$images/boot-files" "$images/packages.txt" \
+            "dist/emonos-debian-$TARGET/"
+          {
+            echo '### Debian rpi4 sizes'
+            echo '```'
+            du -b "$images/rootfs.squashfs"
+            du -sb "$images/boot-files" "$images/boot-files/kernel8.img" "$images/boot-files/initrd.img"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Record build evidence
         if: always()

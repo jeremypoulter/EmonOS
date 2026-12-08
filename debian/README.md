@@ -1,4 +1,4 @@
-# Debian variant (x86-64 VM)
+# Debian variant (x86-64 VM, Raspberry Pi 4 in progress)
 
 Built with `make VARIANT=debian emonos_x86_64_vm` (mkosi in the
 `ci/builder/debian.Dockerfile` builder). It reuses `common/` for the app stack,
@@ -33,3 +33,15 @@ which 1.13 rejects and both versions infer from the `.img` file names.
 - The kernel slot carries an initrd (squashfs is a module). `panic=10` is set
   on the kernel command line, so both a kernel panic and an unbootable slot
   (initramfs-tools honours `panic=`) reboot and the bootloader can fall back.
+
+## Raspberry Pi 4 (work in progress, #61)
+
+`make VARIANT=debian emonos_rpi4` builds an arm64 root filesystem
+(`rootfs.squashfs`) and the boot slot files (`boot-files/`). There is no disk
+image, bundle or test yet; see `Docs/debian-rpi4.md` for the remaining slices.
+
+- Build it on an arm64 host (CI uses `ubuntu-24.04-arm`); the builder image
+  and mkosi run natively there.
+- The kernel and firmware are Raspberry Pi OS packages named in
+  `rpi-boot.lock` with their sha256. To update, copy the new `Filename` and
+  `SHA256` from the archive's `Packages` file.

@@ -1,0 +1,13 @@
+# Raspberry Pi OS packages used by the Debian rpi4 build (debian/build.sh).
+# Each is fetched by exact path and checked against its sha256, so a change on
+# the archive cannot alter the image. To update: pick new versions from
+# $base_url/dists/trixie/main/binary-arm64/Packages.gz, copy Filename and
+# SHA256, and bump the versions. The kernel and firmware are extracted into
+# the image by build.sh; the archive itself is never added as an apt source.
+base_url=https://archive.raspberrypi.com/debian
+kernel.version=1:6.18.65-1+rpt1
+kernel.path=pool/main/l/linux/linux-image-6.18.65%2Brpt-rpi-v8_6.18.65-1%2Brpt1_arm64.deb
+kernel.sha256=96ff98d3b92e72c3a856e3e26564ef2eebd3442850bab68d8308a60a60cec997
+firmware.version=1:1.20260915-1
+firmware.path=pool/main/r/raspi-firmware/raspi-firmware_1.20260915-1_all.deb
+firmware.sha256=56b6f8792fb27bcc22f101a5a0d27af637e0d13e85dfc0fde5ff140abc929b0f
