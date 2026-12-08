@@ -37,8 +37,16 @@ class _Handler(BaseHTTPRequestHandler):
         super().send_error(code, message, explain)
 
     def _reject(self, status, body, name="-"):
-        # The request body was not consumed, so the connection cannot be reused.
-        self.close_connection = True
+        # Drain a small unread body so the client can finish sending and the
+        # connection stays usable; otherwise close it.
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+        except ValueError:
+            length = -1
+        if 0 < length <= MAX_BODY:
+            self.rfile.read(length)
+        elif length != 0:
+            self.close_connection = True
         self._reply(status, body, name)
 
     def _authorised(self):
@@ -66,7 +74,8 @@ class _Handler(BaseHTTPRequestHandler):
             if not isinstance(params, dict):
                 raise ValueError("params must be an object")
         except (ValueError, RecursionError):
-            return self._reject(400, {"error": "bad request"}, name)
+            self.close_connection = True  # framing may be unreliable after a bad request
+            return self._reply(400, {"error": "bad request"}, name)
         try:
             result = self.server.registry.call(name, params)
         except UnknownOperation:
