@@ -1,0 +1,112 @@
+"""Host-only tests for the supervisor API: auth, allow-list, audit log, install."""
+
+import http.client
+import json
+import logging
+import socket
+import subprocess
+import sys
+import threading
+from pathlib import Path
+
+import pytest
+
+SUPERVISOR = Path(__file__).parents[1] / "common/supervisor"
+sys.path.insert(0, str(SUPERVISOR))
+
+from emonos_supervisor import auth  # noqa: E402
+from emonos_supervisor.registry import Registry  # noqa: E402
+from emonos_supervisor.server import Server  # noqa: E402
+from emonos_supervisor.operations import registry as builtin  # noqa: E402
+
+
+class UnixConn(http.client.HTTPConnection):
+    def __init__(self, path):
+        super().__init__("localhost")
+        self.path = path
+
+    def connect(self):
+        self.sock = socket.socket(socket.AF_UNIX)
+        self.sock.connect(self.path)
+
+
+@pytest.fixture
+def api(tmp_path):
+    reg = Registry()
+    reg.register("echo", kind="write")(lambda p: {"got": p})
+    reg.register("boom")(lambda p: 1 / 0)
+    sock = str(tmp_path / "s.sock")
+    server = Server(sock, reg, "secret")
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    yield sock
+    server.shutdown()
+    server.server_close()
+
+
+def call(sock, method, path, body=None, token="secret"):
+    conn = UnixConn(sock)
+    headers = {"Authorization": f"Bearer {token}"} if token else {}
+    conn.request(method, path, json.dumps(body) if body is not None else None, headers)
+    resp = conn.getresponse()
+    data = json.loads(resp.read())
+    conn.close()
+    return resp.status, data
+
+
+def test_requires_token(api):
+    assert call(api, "GET", "/v1/operations", token=None)[0] == 401
+    assert call(api, "GET", "/v1/operations", token="wrong")[0] == 401
+    assert call(api, "POST", "/v1/operations/echo", {}, token="wrong")[0] == 401
+
+
+def test_lists_and_calls_allow_listed_operations(api):
+    assert call(api, "GET", "/v1/operations")[1]["operations"] == ["boom", "echo"]
+    assert call(api, "POST", "/v1/operations/echo", {"a": 1}) == (200, {"result": {"got": {"a": 1}}})
+
+
+def test_unknown_operation_and_paths_rejected(api):
+    assert call(api, "POST", "/v1/operations/sh", {"cmd": "id"})[0] == 404
+    assert call(api, "POST", "/v1/operations/../etc", {})[0] == 404
+    assert call(api, "GET", "/v0/operations")[0] == 404
+
+
+def test_bad_body_and_failures_do_not_leak(api):
+    assert call(api, "POST", "/v1/operations/echo", [1])[0] == 400
+    status, data = call(api, "POST", "/v1/operations/boom", {})
+    assert status == 500 and "division" not in json.dumps(data)
+
+
+def test_every_call_is_audited(api, caplog):
+    with caplog.at_level(logging.INFO, logger="emonos.supervisor.audit"):
+        call(api, "POST", "/v1/operations/echo", {})
+        call(api, "GET", "/v1/operations", token="wrong")
+    text = caplog.text
+    assert "op=echo status=200" in text and "status=401" in text
+
+
+def test_socket_is_not_world_accessible(api):
+    assert (Path(api).stat().st_mode & 0o007) == 0
+
+
+def test_token_is_private_and_stable(tmp_path):
+    path = str(tmp_path / "d/token")
+    first = auth.load_or_create_token(path)
+    assert auth.load_or_create_token(path) == first
+    assert (Path(path).stat().st_mode & 0o777) == 0o600
+    assert auth.check(first, f"Bearer {first}") and not auth.check(first, first)
+
+
+def test_builtin_info_operation():
+    assert "info" in builtin.names()
+    assert builtin.call("info")["supervisor"]
+
+
+def test_install_script_and_builds_wire_it(tmp_path):
+    subprocess.run(["sh", str(SUPERVISOR / "install.sh"), str(tmp_path)], check=True)
+    assert (tmp_path / "usr/lib/emonos/supervisor/emonos_supervisor/__main__.py").exists()
+    assert (tmp_path / "usr/libexec/emonos-supervisor").stat().st_mode & 0o111
+    assert (tmp_path / "etc/systemd/system/multi-user.target.wants/emonos-supervisor.service").is_symlink()
+    root = Path(__file__).parents[1]
+    assert "supervisor/install.sh" in (root / "common/ota/prepare-target.sh").read_text()
+    assert "python3-minimal" in (root / "debian/mkosi.conf").read_text()
+    assert "BR2_PACKAGE_PYTHON3" in (root / "buildroot-external/Config.in").read_text()

@@ -1,0 +1,16 @@
+[Unit]
+Description=EmonOS supervisor
+After=local-fs.target
+RequiresMountsFor=/mnt/data
+
+[Service]
+Type=simple
+ExecStart=/usr/libexec/emonos-supervisor
+RuntimeDirectory=emonos
+RuntimeDirectoryMode=0755
+Restart=on-failure
+NoNewPrivileges=yes
+ProtectHome=yes
+
+[Install]
+WantedBy=multi-user.target
