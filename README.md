@@ -15,9 +15,9 @@ T6/T7). Pi Power1 was verified and used for a five-second mid-install cut;
 Power5 was left ON and untouched in the earlier relay setup. The new redundant
 boot-state v2 factory image was flashed and physically qualified on 2026-10-31:
 healthy A→B commit, autonomous broken-B rollback and an interrupted-install
-Power1 cut all recovered to healthy A with data intact. New Pi bundles use
-`emonos-rpi4-bootstate-v2`; older single-copy Pi cards require a backed-up
-factory reflash before using them.
+Power1 cut all recovered to healthy A with data intact. The Pi 4 image now boots with firmware tryboot A/B
+(`Docs/rpi-tryboot-ab.md`) and its bundles use `emonos-rpi4-tryboot-v1`;
+U-Boot bootstate-v2 cards cannot be updated to it and need a backed-up reflash.
 The shared T8 suite and requirement coverage are complete on x86 and Pi.
 See `Docs/emonos-poc-implementation-plan.md` for the PoC scope.
 For build, flash, first-boot, update and test procedures, see the
@@ -61,7 +61,8 @@ the installed data filesystem still needs at least 6 GiB.
 Each build also writes `output/<target>/images/emonos-<target>.raucb` and
 its SHA-256 file. The verity bundle contains the exact padded kernel and
 system payloads used in the disk image, plus a compatibility-check hook.
-The shared boot files, bootstate and data partitions are not updated.
+The boot-control and data partitions are not updated. On the Pi each update
+rewrites a whole boot slot (firmware, kernel, device tree).
 RAUC metadata lives under `/mnt/data/rauc`.
 
 `make rauc_dev_keys` is explicit and refuses to overwrite partial credentials.

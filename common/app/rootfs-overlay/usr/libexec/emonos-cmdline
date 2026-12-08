@@ -1,0 +1,58 @@
+#!/bin/sh
+# Rewrite the per-slot cmdline.txt of a Raspberry Pi tryboot boot partition.
+#
+# Usage: emonos-cmdline <cmdline.txt> [--slot A|B] [--machine-id ID]
+#
+# --slot sets rauc.slot= and root=PARTUUID= for that slot's system partition.
+# --machine-id sets systemd.machine_id= and drops the first-boot condition, so
+# the identity survives updates the way the U-Boot MACHINE_ID variable did.
+# The file is replaced via rename on the same filesystem.
+set -eu
+
+PARTUUID_A=8d3d53e3-6d49-4c38-8349-aff6859e82fd
+PARTUUID_B=a3ec664e-32ce-4665-95ea-7ae90ce9aa20
+
+file=${1:?usage: emonos-cmdline <cmdline.txt> [--slot A|B] [--machine-id ID]}
+shift
+slot=
+machine_id=
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --slot) slot=${2:?slot}; shift 2 ;;
+        --machine-id) machine_id=${2:?id}; shift 2 ;;
+        *) echo "unknown option: $1" >&2; exit 1 ;;
+    esac
+done
+
+case "$slot" in
+    '') ;;
+    A) partuuid=$PARTUUID_A ;;
+    B) partuuid=$PARTUUID_B ;;
+    *) echo "unknown slot: $slot" >&2; exit 1 ;;
+esac
+if [ -n "$machine_id" ]; then
+    printf '%s\n' "$machine_id" | grep -Eq '^[0-9a-f]{32}$' || {
+        echo 'invalid machine ID' >&2
+        exit 1
+    }
+fi
+
+out=$file.new
+words=
+read -r line < "$file"
+# Word splitting of the kernel command line is intended.
+# shellcheck disable=SC2086
+for word in $line; do
+    case "$word" in
+        rauc.slot=*) [ -n "$slot" ] && continue ;;
+        root=*) [ -n "$slot" ] && continue ;;
+        systemd.machine_id=*|systemd.condition-first-boot=*) [ -n "$machine_id" ] && continue ;;
+    esac
+    words="$words $word"
+done
+[ -z "$slot" ] || words="$words root=PARTUUID=$partuuid rauc.slot=$slot"
+[ -z "$machine_id" ] || words="$words systemd.machine_id=$machine_id"
+printf '%s\n' "${words# }" > "$out"
+sync "$out"
+mv -f "$out" "$file"
+sync

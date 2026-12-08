@@ -11,6 +11,7 @@ hooks=install-check
 
 [image.kernel]
 filename=kernel.img
+@KERNEL_HOOKS@
 
 [image.rootfs]
 filename=rootfs.img

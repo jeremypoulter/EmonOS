@@ -14,6 +14,7 @@ use-bundle-signing-time=true
 
 [handlers]
 system-info=/usr/libexec/emonos-rauc-info
+@HANDLER_OPTIONS@
 
 [slot.boot.0]
 device=/dev/disk/by-partlabel/boot
