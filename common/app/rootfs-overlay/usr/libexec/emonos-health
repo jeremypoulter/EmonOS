@@ -116,6 +116,8 @@ echo "EmonOS health: slot $slot version $version failed: $reason" >&2
 # cannot hold the reboot. At most 3+3+3+3+3+2+3 = 20s.
 # Keep only the newest five failures (this one included), and cap the web log,
 # so a failure that repeats on every boot cannot fill the data partition.
+# The inner script expands its own $1, not this shell's.
+# shellcheck disable=SC2016
 timeout 3 sh -c 'ls -t "$1"/*.json 2>/dev/null | tail -n +6 | while read -r old; do
     base=${old%.json}
     rm -f "$base.json" "$base.web.log" "$base.http.txt" "$base.probe.log"
