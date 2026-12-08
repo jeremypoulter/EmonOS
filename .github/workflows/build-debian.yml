@@ -81,6 +81,7 @@ jobs:
           # The 6 GiB data disk is mostly empty; compress for the artifact.
           zstd -T0 -3 -q "$images/emonos-$TARGET.img" -o "$out/emonos-$TARGET.img.zst"
           cp "$images/rootfs.squashfs" "$images/packages.txt" "$out/"
+          cp "$images/emonos-$TARGET.raucb" "$images/emonos-$TARGET.raucb.sha256" "$out/"
           sfdisk -d "$images/emonos-$TARGET.img" | tee "$out/partitions.sfdisk"
           {
             echo '### Debian rpi4 sizes'
