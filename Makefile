@@ -57,7 +57,7 @@ define debian_build
 endef
 emonos_x86_64_vm:
 	$(call debian_build,x86-64-vm,$(X86_OUTPUT))
-# So far the Pi build produces the root filesystem and boot files only.
+# The Pi build produces a disk image; the RAUC bundle comes with #61 slice 3.
 emonos_rpi4:
 	$(call debian_build,rpi4,$(RPI4_OUTPUT))
 else

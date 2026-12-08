@@ -134,6 +134,9 @@ cp -a --remove-destination "$common/app/rootfs-overlay/." \
     "$board_overlay/." "$here/rootfs-overlay/." "$root/"
 # fw_env.config is for U-Boot's environment; the Pi's tryboot boot has none.
 rm -f "$root/etc/fw_env.config"
+if test "$board" = rpi4; then
+    cp -a --remove-destination "$here/rootfs-overlay-rpi4/." "$root/"
+fi
 # prepare-target.sh reads the architecture from Buildroot's .config.
 case $board in
 x86-64-vm) printf '%s\n' 'BR2_x86_64=y' > "$work/br2.config" ;;
@@ -153,10 +156,11 @@ systemctl --root="$root" enable systemd-networkd systemd-resolved docker \
 # Development only: passwordless root, matching the Buildroot variant.
 sed -i 's/^root:[^:]*:/root::/' "$root/etc/shadow"
 
-if test "$board" = rpi4; then
+case $board in
+rpi4)
     # 3. Boot files, kept out of the root filesystem: on the Pi each boot slot
     # is a FAT partition holding the firmware, kernel, device trees and initrd
-    # (slice 2 of #61 builds those partitions from $work/boot-files).
+    # (step 5 builds those partitions from $work/boot-files).
     boot=$work/boot-files
     ktree=$work/kernel-tree
     fw=$work/rpi-firmware/usr/lib/raspi-firmware
@@ -183,43 +187,78 @@ if test "$board" = rpi4; then
     mksquashfs "$root" "$images/rootfs.squashfs" -noappend -comp zstd \
         -xattrs-exclude '^system\.posix_acl' >/dev/null
     test "$(wc -c < "$images/rootfs.squashfs")" -lt $((512 * 1024 * 1024))
-    cp -a "$boot" "$images/boot-files"
-    echo "built rootfs.squashfs and boot-files for rpi4 in $images" >&2
-    exit 0
-fi
+    cp "$images/rootfs.squashfs" "$images/system.img"
+    truncate -s 512M "$images/system.img"
 
-# 3. Kernel slot: kernel plus an initrd, because squashfs is a module here.
-kdir=$work/kernel
-mkdir -p "$kdir"
-cp "$work/rootfs.vmlinuz" "$kdir/bzImage"
-mv "$root/usr/lib/emonos/initrd" "$kdir/initrd"
-mksquashfs "$kdir" "$images/kernel.img" -noappend -comp gzip -all-root >/dev/null
-test "$(wc -c < "$images/kernel.img")" -lt $((32 * 1024 * 1024))
-truncate -s 32M "$images/kernel.img"
+    # 5. One FAT image per boot slot, plus the control partition that holds
+    # autoboot.txt. Each slot is self-contained and names its own root.
+    # (Docs/rpi-tryboot-ab.md). The RAUC bundle and backend wiring are slice 3.
+    for slot in a b; do
+        case $slot in
+        a) partuuid=8d3d53e3-6d49-4c38-8349-aff6859e82fd volid=454d4f41 ;;
+        b) partuuid=a3ec664e-32ce-4665-95ea-7ae90ce9aa20 volid=454d4f42 ;;
+        esac
+        slotdir=$work/boot-$slot
+        mkdir -p "$slotdir"
+        cp -a "$boot/." "$slotdir/"
+        cp "$here/rpi/config.txt" "$slotdir/config.txt"
+        # cgroup_enable: the Pi's device tree disables the memory controller,
+        # which Docker needs. panic=10 resets a hung trial so tryboot falls back.
+        printf '%s\n' "console=ttyS0,115200 8250.nr_uarts=1 root=PARTUUID=$partuuid rootfstype=squashfs rootwait=30 ro panic=10 loglevel=3 cgroup_enable=memory cgroup_memory=1 rauc.slot=$(echo $slot | tr a-z A-Z)" \
+            > "$slotdir/cmdline.txt"
+        find "$slotdir" -depth -print0 | xargs -0 -r touch -h -d "@$SOURCE_DATE_EPOCH"
+        # 64 MiB: the firmware set is about half that. Fail rather than truncate.
+        test "$(du -sb "$slotdir" | cut -f1)" -lt $((56 * 1024 * 1024))
+        rm -f "$images/boot-$slot.vfat"
+        truncate -s 64M "$images/boot-$slot.vfat"
+        mkfs.vfat -F 32 -n "BOOT$(echo $slot | tr a-z A-Z)" -i "$volid" "$images/boot-$slot.vfat" >/dev/null
+        mcopy -s -p -m -i "$images/boot-$slot.vfat" "$slotdir"/* ::
+    done
+    ctl=$work/boot-control
+    mkdir -p "$ctl"
+    # Factory state: A is committed and no trial is pending.
+    printf '%s\n' '[all]' 'tryboot_a_b=1' 'boot_partition=2' '[tryboot]' 'boot_partition=2' > "$ctl/autoboot.txt"
+    find "$ctl" -depth -print0 | xargs -0 -r touch -h -d "@$SOURCE_DATE_EPOCH"
+    rm -f "$images/control.vfat"
+    truncate -s 16M "$images/control.vfat"
+    mkfs.vfat -F 16 -n EMONCTL -i 454d4f43 "$images/control.vfat" >/dev/null
+    mcopy -s -p -m -i "$images/control.vfat" "$ctl"/* ::
+    ;;
+x86-64-vm)
+    # 3. Kernel slot: kernel plus an initrd, because squashfs is a module here.
+    kdir=$work/kernel
+    mkdir -p "$kdir"
+    cp "$work/rootfs.vmlinuz" "$kdir/bzImage"
+    mv "$root/usr/lib/emonos/initrd" "$kdir/initrd"
+    mksquashfs "$kdir" "$images/kernel.img" -noappend -comp gzip -all-root >/dev/null
+    test "$(wc -c < "$images/kernel.img")" -lt $((32 * 1024 * 1024))
+    truncate -s 32M "$images/kernel.img"
 
-# 4. System slot.
-mksquashfs "$root" "$images/rootfs.squashfs" -noappend -comp zstd \
-    -xattrs-exclude '^system\.posix_acl' >/dev/null
-test "$(wc -c < "$images/rootfs.squashfs")" -lt $((512 * 1024 * 1024))
-cp "$images/rootfs.squashfs" "$images/system.img"
-truncate -s 512M "$images/system.img"
+    # 4. System slot.
+    mksquashfs "$root" "$images/rootfs.squashfs" -noappend -comp zstd \
+        -xattrs-exclude '^system\.posix_acl' >/dev/null
+    test "$(wc -c < "$images/rootfs.squashfs")" -lt $((512 * 1024 * 1024))
+    cp "$images/rootfs.squashfs" "$images/system.img"
+    truncate -s 512M "$images/system.img"
 
-# 5. Signed RAUC bundle.
-HOST_DIR=/usr TARGET_DIR=$root BUILD_DIR=$work BINARIES_DIR=$images \
-    "$common/ota/bundle.sh" "$board"
+    # 5. Signed RAUC bundle.
+    HOST_DIR=/usr TARGET_DIR=$root BUILD_DIR=$work BINARIES_DIR=$images \
+        "$common/ota/bundle.sh" "$board"
 
-# 6. Boot partition: Debian's GRUB with EmonOS's module list and A/B script,
-# plus an initrd line per slot.
-efi=$work/efi-part/EFI/BOOT
-mkdir -p "$efi"
-grub-mkimage -O x86_64-efi -p /EFI/BOOT -o "$efi/bootx64.efi" \
-    boot linux ext2 fat squash4 part_msdos part_gpt normal efi_gop loadenv \
-    test echo serial terminfo
-sed -e 's|^\( *\)linux (hd0,gpt\([24]\))/bzImage .*|& panic=10\n\1initrd (hd0,gpt\2)/initrd|' \
-    "$ext/board/pc/x86-64-vm/grub.cfg.in" > "$efi/grub.cfg"
-grub-editenv "$efi/grubenv" create
-grub-editenv "$efi/grubenv" set ORDER='A B' A_OK=1 B_OK=0 A_TRY=0 B_TRY=0
-find "$work/efi-part/EFI" -depth -print0 | xargs -0 -r touch -h -d "@$SOURCE_DATE_EPOCH"
+    # 6. Boot partition: Debian's GRUB with EmonOS's module list and A/B script,
+    # plus an initrd line per slot.
+    efi=$work/efi-part/EFI/BOOT
+    mkdir -p "$efi"
+    grub-mkimage -O x86_64-efi -p /EFI/BOOT -o "$efi/bootx64.efi" \
+        boot linux ext2 fat squash4 part_msdos part_gpt normal efi_gop loadenv \
+        test echo serial terminfo
+    sed -e 's|^\( *\)linux (hd0,gpt\([24]\))/bzImage .*|& panic=10\n\1initrd (hd0,gpt\2)/initrd|' \
+        "$ext/board/pc/x86-64-vm/grub.cfg.in" > "$efi/grub.cfg"
+    grub-editenv "$efi/grubenv" create
+    grub-editenv "$efi/grubenv" set ORDER='A B' A_OK=1 B_OK=0 A_TRY=0 B_TRY=0
+    find "$work/efi-part/EFI" -depth -print0 | xargs -0 -r touch -h -d "@$SOURCE_DATE_EPOCH"
+    ;;
+esac
 
 # 7. Data partition, with the locked application images preloaded as
 # common/app/preload-images.sh does for Buildroot.
@@ -238,7 +277,7 @@ for service in web db redis mqtt; do
     tag=$(get "$service.local_tag")
     test -n "$source" && test -n "$tag"
     docker image rm "$source" >/dev/null 2>&1 || true
-    docker pull --platform linux/amd64 "$source" >/dev/null
+    docker pull --platform "linux/$deb_arch" "$source" >/dev/null
     docker tag "$source" "$tag"
     set -- "$@" "$tag"
 done
@@ -254,15 +293,24 @@ E2FSPROGS_FAKE_TIME="$SOURCE_DATE_EPOCH" mkfs.ext4 -q -F -L emonos-data \
     -E root_owner=0:0,hash_seed=8b3f7261-7995-4eac-b12e-8e7356827661,lazy_itable_init=0,lazy_journal_init=0 \
     -d "$data" "$images/data.ext4"
 
-# 8. Disk image, using the shared genimage recipes unchanged.
-truncate -s 8M "$images/bootstate.img"
-cp -a "$work/efi-part" "$images/efi-part"
-cp /usr/share/ovmf/OVMF.fd "$images/OVMF.fd"
-{
-    cat "$ext/board/pc/x86-64-vm/genimage.cfg.in"
-    cat "$common/genimage/partitions-os.cfg.in"
-    printf '}\n'
-} > "$work/genimage.cfg"
-genimage --rootpath "$(mktemp -d)" --tmppath "$work/genimage.tmp" \
-    --inputpath "$images" --outputpath "$images" --config "$work/genimage.cfg"
+# 8. Disk image, using genimage.
+case $board in
+rpi4)
+    genimage --rootpath "$(mktemp -d)" --tmppath "$work/genimage.tmp" \
+        --inputpath "$images" --outputpath "$images" --config "$here/rpi/genimage.cfg"
+    ;;
+x86-64-vm)
+    # The shared genimage recipes, unchanged.
+    truncate -s 8M "$images/bootstate.img"
+    cp -a "$work/efi-part" "$images/efi-part"
+    cp /usr/share/ovmf/OVMF.fd "$images/OVMF.fd"
+    {
+        cat "$ext/board/pc/x86-64-vm/genimage.cfg.in"
+        cat "$common/genimage/partitions-os.cfg.in"
+        printf '}\n'
+    } > "$work/genimage.cfg"
+    genimage --rootpath "$(mktemp -d)" --tmppath "$work/genimage.tmp" \
+        --inputpath "$images" --outputpath "$images" --config "$work/genimage.cfg"
+    ;;
+esac
 echo "built $images/emonos-$board.img" >&2
