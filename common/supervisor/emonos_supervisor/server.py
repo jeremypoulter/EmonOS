@@ -17,6 +17,7 @@ MAX_BODY = 64 * 1024
 class _Handler(BaseHTTPRequestHandler):
     server_version = "emonos-supervisor"
     protocol_version = "HTTP/1.1"
+    timeout = 10  # seconds; a stalled or partial request cannot hold a thread forever
 
     def log_message(self, *_args):  # audit log replaces access log
         pass
@@ -106,6 +107,6 @@ class Server(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
 
     def handle_error(self, request, client_address):
         import sys
-        if isinstance(sys.exc_info()[1], (BrokenPipeError, ConnectionResetError)):
+        if isinstance(sys.exc_info()[1], (BrokenPipeError, ConnectionResetError, TimeoutError)):
             return  # client went away; nothing to report
         audit.exception("request handling failed")

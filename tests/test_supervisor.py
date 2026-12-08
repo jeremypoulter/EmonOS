@@ -140,3 +140,27 @@ def test_token_in_cwd_and_existing_file_mode(tmp_path, monkeypatch):
     loose.chmod(0o644)
     auth.load_or_create_token(str(loose))
     assert (loose.stat().st_mode & 0o777) == 0o600
+
+
+def test_rejected_request_keeps_connection_usable(api):
+    conn = UnixConn(api)
+    conn.request("POST", "/v1/operations/echo", "{}", {"Authorization": "Bearer wrong"})
+    resp = conn.getresponse()
+    assert resp.status == 401
+    resp.read()
+    sock = conn.sock
+    conn.request("POST", "/v1/operations/echo", "{}", {"Authorization": "Bearer secret"})
+    assert conn.getresponse().status == 200
+    assert conn.sock is sock
+    conn.close()
+
+
+def test_stalled_partial_body_times_out(api, monkeypatch):
+    from emonos_supervisor import server
+    monkeypatch.setattr(server._Handler, "timeout", 0.5)
+    raw = socket.socket(socket.AF_UNIX)
+    raw.connect(api)
+    raw.sendall(b"POST /v1/operations/echo HTTP/1.1\r\nAuthorization: Bearer wrong\r\nContent-Length: 2\r\n\r\n{")
+    raw.settimeout(5)
+    assert raw.recv(1) == b""  # server gave up and closed
+    raw.close()
