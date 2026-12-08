@@ -28,7 +28,10 @@ Plan for the Debian image on Raspberry Pi 4, stacked on the tryboot design
    `post-install` hook naming each slot, the `emonos-reboot` wrapper and the
    stale-trial reconcile service. See `Docs/rpi-tryboot-ab.md`. Unit tests run
    on the host; behaviour on the Pi is bench work.
-4. **Size report and bench.** Slot size with the full Beta package set (#65).
+4. **Size report and bench.** First measurement (CI, 2026-12-08, current
+   package set without the Beta modules): `rootfs.squashfs` is 156 MiB (zstd) in
+   a 512 MiB slot. The boot slot images are 64 MiB each; the build fails if the
+   firmware set exceeds 56 MiB. Slot size with the full Beta package set (#65).
    Tests T2 to T8 run on Jeremy's Pi bench; CI covers build and host tests only.
 
 ## Open points
