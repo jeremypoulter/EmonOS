@@ -9,10 +9,23 @@ from pathlib import Path
 
 # The Debian variant has its own compatible strings (see common/ota/prepare-target.sh).
 _VARIANT_PREFIX = "emonos-debian-" if os.environ.get("EMONOS_VARIANT") == "debian" else "emonos-"
+DEBIAN = os.environ.get("EMONOS_VARIANT") == "debian"
 TARGET_COMPATIBLE = {
     "x86-64-vm": f"{_VARIANT_PREFIX}x86-64-vm",
-    "rpi4": f"{_VARIANT_PREFIX}rpi4-bootstate-v2",
+    # The Debian Pi boots with the firmware's tryboot, the Buildroot Pi with U-Boot.
+    "rpi4": f"{_VARIANT_PREFIX}rpi4-tryboot-v1" if DEBIAN else f"{_VARIANT_PREFIX}rpi4-bootstate-v2",
 }
+
+
+def disk_partition_count(target_name: str) -> int:
+    """Partitions in the factory disk image: the Debian Pi has no bootstate partition."""
+    return 6 if DEBIAN and target_name == "rpi4" else 7
+
+
+def data_partition_device(target_name: str) -> str:
+    """Block device name of the data partition, which is always the last one."""
+    prefix = "vda" if target_name == "x86-64-vm" else "mmcblk0p"
+    return f"{prefix}{disk_partition_count(target_name)}"
 
 
 def app_check_command() -> str:

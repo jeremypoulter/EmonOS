@@ -104,19 +104,26 @@ jobs:
             sha256sum "$bundle" > ci-artifacts/bundle.sha256
           fi
 
-      - name: Build x86 A/B update fixtures
+      - name: Build A/B update fixtures
         if: inputs.fixtures
         run: |
+          # x86-v1 / pi-v1 is the factory bundle; v2 is a healthy update and
+          # v2-broken fails to start the app, to exercise rollback.
+          case "$TARGET" in
+            x86-64-vm) prefix=x86 ;;
+            rpi4) prefix=pi ;;
+          esac
           fixtures="dist/emonos-debian-$TARGET/fixtures"
-          cp "$BUILD_DIR/images/emonos-$TARGET.raucb" "$fixtures/x86-v1.raucb"
-          cp "$BUILD_DIR/images/emonos-$TARGET.raucb.sha256" "$fixtures/x86-v1.raucb.sha256"
+          mkdir -p "$fixtures"
+          cp "$BUILD_DIR/images/emonos-$TARGET.raucb" "$fixtures/$prefix-v1.raucb"
+          cp "$BUILD_DIR/images/emonos-$TARGET.raucb.sha256" "$fixtures/$prefix-v1.raucb.sha256"
           while read -r version fault name; do
             EMONOS_VERSION=$version EMONOS_APP_FAULT=$fault make VARIANT=debian "$MAKE_TARGET"
             sudo chown -R "$USER" output
-            cp "$BUILD_DIR/images/emonos-$TARGET.raucb" "$fixtures/$name.raucb"
+            cp "$BUILD_DIR/images/emonos-$TARGET.raucb" "$fixtures/$prefix-$name.raucb"
           done <<'FIXTURES'
-          0.2.0 none x86-v2
-          0.2.0-broken fail-start x86-v2-broken
+          0.2.0 none v2
+          0.2.0-broken fail-start v2-broken
           FIXTURES
 
       - name: Upload image for the test workflow

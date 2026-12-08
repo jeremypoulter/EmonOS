@@ -222,6 +222,9 @@ rpi4)
     mkdir -p "$ctl"
     # Factory state: A is committed and no trial is pending.
     printf '%s\n' '[all]' 'tryboot_a_b=1' 'boot_partition=2' '[tryboot]' 'boot_partition=2' > "$ctl/autoboot.txt"
+    # Slot B holds a copy of A until the first update; RAUC reports it bad, as
+    # the GRUB and U-Boot boot states do.
+    : > "$ctl/emonos-bad-B"
     find "$ctl" -depth -print0 | xargs -0 -r touch -h -d "@$SOURCE_DATE_EPOCH"
     rm -f "$images/control.vfat"
     truncate -s 16M "$images/control.vfat"
@@ -234,7 +237,6 @@ rpi4)
     cp --sparse=always "$images/boot-a.vfat" "$images/kernel.img"
     EMONOS_KERNEL_POST_INSTALL=1 HOST_DIR=/usr TARGET_DIR=$root BUILD_DIR=$work BINARIES_DIR=$images \
         "$common/ota/bundle.sh" "$board"
-    rm -f "$images/kernel.img"
     ;;
 x86-64-vm)
     # 3. Kernel slot: kernel plus an initrd, because squashfs is a module here.
