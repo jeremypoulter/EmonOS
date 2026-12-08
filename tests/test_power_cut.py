@@ -193,6 +193,16 @@ def run_interrupted_pi_install(command, target, target_name: str) -> None:
     manifest = target_rauc_json(command, f"info --output-format=json {target_bundle}")
     assert manifest["version"] == "0.2.0"
     new_root = next(entry["rootfs"]["checksum"] for entry in manifest["images"] if "rootfs" in entry)
+    if original_b == new_root:
+        # An earlier update test left B holding this very image, so an
+        # interrupted write would be indistinguishable from a complete one.
+        # Disturb B (inactive, so safe) and take the baseline again.
+        command.run_check(
+            "dd if=/dev/zero of=/dev/disk/by-partlabel/system-b bs=1M seek=100 count=1 "
+            "conv=notrunc status=none && sync", timeout=60,
+        )
+        original_b = target_file_hash(command, "/dev/disk/by-partlabel/system-b").split()[0]
+        assert original_b != new_root, "slot B still matches the update after being disturbed"
     assert pi_power_state() == "ON", "single-channel Pi Power1 relay must be ON before install"
     command.run_check("sync")
     # Progress is global across kernel and rootfs images. rootfs.1 starts near
