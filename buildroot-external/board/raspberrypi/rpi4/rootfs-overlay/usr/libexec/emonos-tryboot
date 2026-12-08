@@ -16,10 +16,17 @@ ctl=${EMONOS_BOOT_CONTROL:-/mnt/boot}
 param=${EMONOS_REBOOT_PARAM:-/run/systemd/reboot-param}
 pending=$ctl/emonos-pending
 armed=$ctl/emonos-armed
+# Lists queued systemd jobs; a reboot has a reboot.target job, a poweroff or a
+# plain restart of this service does not.
+jobs=${EMONOS_JOBS_COMMAND:-systemctl list-jobs --no-legend}
 
 case "${1:-}" in
     arm)
         [ -e "$pending" ] || exit 0
+        # The firmware only honours "0 tryboot" on a reboot. Poweroff and a
+        # service restart keep the pending install for the next reboot.
+        # shellcheck disable=SC2086
+        $jobs | grep -q 'reboot\.target' || exit 0
         current=$("$backend" get-current)
         primary=$("$backend" get-primary)
         [ "$primary" != "$current" ] || exit 0

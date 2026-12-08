@@ -115,4 +115,6 @@ watchdog at probe time (untested, not done here).
 2. Broken app: B boots but health fails, B is marked bad, board falls back to A.
 3. Kernel panic and hang in B: automatic return to A without a counter.
 4. Power cut during install and during commit: A or B boots, never neither.
-5. Plain reboot with `emonos-pending` set: committed slot boots.
+5. `systemctl reboot` with `emonos-pending` set: the trial slot boots once and
+   returns to the committed slot on the next reboot. A poweroff or a power cut
+   before the reboot boots the committed slot and keeps the pending install.

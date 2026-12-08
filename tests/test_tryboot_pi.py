@@ -48,10 +48,12 @@ def env_for(ctl, booted):
     cmdline = ctl / "cmdline"
     cmdline.write_text(f"ro rauc.slot={booted}\n")
     return {"PATH": "/usr/bin:/bin", "EMONOS_BOOT_CONTROL": str(ctl), "EMONOS_CMDLINE": str(cmdline),
-            "EMONOS_RAUC_BACKEND": str(BACKEND), "EMONOS_REBOOT_PARAM": str(ctl / "reboot-param")}
+            "EMONOS_RAUC_BACKEND": str(BACKEND), "EMONOS_REBOOT_PARAM": str(ctl / "reboot-param"),
+            "EMONOS_JOBS_COMMAND": f"cat {ctl / 'jobs'}"}
 
 
-def tryboot(ctl, action, booted):
+def tryboot(ctl, action, booted, jobs="1 reboot.target start running\n"):
+    (ctl / "jobs").write_text(jobs)
     return subprocess.run([str(TRYBOOT), action], env=env_for(ctl, booted), capture_output=True, text=True)
 
 
@@ -98,3 +100,27 @@ def test_plain_reboot_before_arming_keeps_the_pending_install(tmp_path):
     backend(tmp_path, "A", "set-primary", "B")
     assert tryboot(tmp_path, "settle", "A").returncode == 0
     assert (tmp_path / "emonos-pending").exists()
+
+
+def test_poweroff_keeps_the_pending_install_unarmed(tmp_path):
+    (tmp_path / "autoboot.txt").write_text(FACTORY)
+    backend(tmp_path, "A", "set-primary", "B")
+    assert tryboot(tmp_path, "arm", "A", jobs="1 poweroff.target start running\n").returncode == 0
+    assert not (tmp_path / "reboot-param").exists()
+    assert not (tmp_path / "emonos-armed").exists()
+    # A later power-on boots A; settle must keep the pending install.
+    assert tryboot(tmp_path, "settle", "A").returncode == 0
+    assert (tmp_path / "emonos-pending").exists()
+
+
+def test_armed_marker_never_outlives_its_install(tmp_path):
+    (tmp_path / "autoboot.txt").write_text(FACTORY)
+    backend(tmp_path, "A", "set-primary", "B")
+    tryboot(tmp_path, "arm", "A")
+    assert (tmp_path / "emonos-armed").exists()
+    backend(tmp_path, "B", "set-state", "B", "good")  # B booted and committed
+    assert not (tmp_path / "emonos-armed").exists()
+    # A new install of A from B starts with no stale armed marker.
+    backend(tmp_path, "B", "set-primary", "A")
+    assert (tmp_path / "emonos-pending").exists()
+    assert not (tmp_path / "emonos-armed").exists()
