@@ -86,12 +86,12 @@ printf '%s\n' 'Types: deb' \
     'Suites: trixie-security' 'Components: main' "Signed-By: $keyring" \
     > "$sandbox/etc/apt/sources.list.d/mkosi.sources"
 
-# Modules the initrd needs to mount a slot: squashfs plus the virtio disks the
-# VM uses, and the common SATA, NVMe, USB and SD controllers so the same image
-# also finds its disk on x86 hardware.
+# Modules the initrd needs to mount a slot: squashfs plus the disk drivers.
+# x86-64-vm uses Debian's cloud kernel, which has the virtio, SATA and NVMe
+# drivers but no USB or SD ones, so it boots in a VM, not from a USB stick.
 # The Pi's kernel builds the controllers in; only squashfs is a module there.
 case $board in
-x86-64-vm) initrd_modules=squashfs,virtio_pci,virtio_blk,virtio_scsi,ahci,nvme,sd_mod,usb-storage,uas,xhci_pci,mmc_block,sdhci_pci ;;
+x86-64-vm) initrd_modules=squashfs,virtio_pci,virtio_blk,virtio_scsi,ahci,nvme,sd_mod ;;
 rpi4) initrd_modules=squashfs ;;
 esac
 
