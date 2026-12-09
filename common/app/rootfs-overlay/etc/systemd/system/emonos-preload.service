@@ -13,8 +13,10 @@ Type=oneshot
 # itself took 2.6 s (#97). '-' ignores a card or adapter without discard.
 # fstrim is found on PATH: Buildroot installs it in /usr/bin, Debian in /usr/sbin.
 ExecStartPre=-/bin/sh -c 'test -e /mnt/data/.preload.done || fstrim -v /mnt/data'
-ExecStart=/usr/libexec/emonos-preload
+ExecStart=/bin/sh -x /usr/libexec/emonos-preload
 RemainAfterExit=yes
+StandardOutput=journal+console
+StandardError=journal+console
 # On a factory first boot emonos-health waits up to 3600 s for this unit's
 # completion marker. Bound the load to match, so a hung load ends too.
 TimeoutStartSec=3600
