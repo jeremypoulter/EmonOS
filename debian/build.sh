@@ -248,6 +248,10 @@ x86-64-vm)
     mkdir -p "$kdir"
     cp "$work/rootfs.vmlinuz" "$kdir/bzImage"
     mv "$root/usr/lib/emonos/initrd" "$kdir/initrd"
+    # The kernel package also leaves the kernel, its config and a full initrd
+    # (built before mkosi.postinst.chroot limits the modules) in /boot; the
+    # kernel slot has its own copies.
+    find "$root/boot" -mindepth 1 -delete
     mksquashfs "$kdir" "$images/kernel.img" -noappend -comp gzip -all-root >/dev/null
     test "$(wc -c < "$images/kernel.img")" -lt $((32 * 1024 * 1024))
     truncate -s 32M "$images/kernel.img"
