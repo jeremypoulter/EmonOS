@@ -12,7 +12,8 @@ targets:
         # Pace input during kernel/audit bursts; output remains at 115200.
         txdelay: 0.001
       ShellDriver:
-        prompt: "# "
+        # Debian's bash prompt carries user@host:cwd; Buildroot's is a bare "# ".
+        prompt: "\\S*# "
         login_prompt: "emonos login: "
         username: root
         login_timeout: 300

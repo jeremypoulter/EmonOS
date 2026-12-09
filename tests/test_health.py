@@ -136,6 +136,7 @@ case "$*" in 'is-active emonos-preload.service') echo "$PRELOAD_STATE" ;; esac
     # Failure diagnostics must never reach the host's journal or Docker daemon.
     executable(bin_dir / "journalctl", f'#!/bin/sh\necho "journal-marker"\nexit {journal_status}\n')
     executable(bin_dir / "docker", "#!/bin/sh\necho docker-marker\nexit 0\n")
+    executable(bin_dir / "curl", "#!/bin/sh\necho 'HTTP/1.1 502 curl-marker'\n")
     if mark_ok == "retry":
         # Fail the first mark-good, succeed afterwards.
         rauc = '#!/bin/sh\necho "rauc $*" >> "$CALLS"\n[ "$(grep -c "rauc " "$CALLS")" -ge 2 ]\n'
@@ -188,6 +189,16 @@ def test_monitor_commit_failure_and_monotonic_deadline(tmp_path, probe_ok, mark_
     assert record["slot"] == "B" and record["version"] == "0.2.0-broken"
     assert ("rauc status mark-good" in commands) == probe_ok
     assert ("systemctl reboot" in commands) == (outcome != "good")
+    failures = health / "failures"
+    if outcome == "good":
+        assert not list(failures.glob("test-boot.*"))
+    else:
+        # The data partition keeps what the console cannot: web log, HTTP error, probe error.
+        assert "docker-marker" in (failures / "test-boot.web.log").read_text()
+        assert "curl-marker" in (failures / "test-boot.http.txt").read_text()
+        probe_log = (failures / "test-boot.probe.log").read_text()
+        # The log holds the last command's output: the probe, or RAUC's mark-good.
+        assert ("application service not active" in probe_log) == (not probe_ok)
     # With the preload marker present the monitor never waits on the preload.
     assert "is-active emonos-preload" not in commands
     if probe_ok and not mark_ok:
@@ -259,3 +270,24 @@ def test_transient_mark_good_failure_is_retried_and_commits(tmp_path):
     assert "systemctl reboot" not in commands
     assert (tmp_path / "slot-state").read_text().strip() == "committed"
     assert json.loads((health / "last-good.json").read_text())["elapsed_seconds"] == 5
+
+
+def test_monitor_keeps_only_the_newest_five_failure_captures(tmp_path):
+    if not shutil.which("jq"):
+        pytest.skip("install jq for host-only health policy tests")
+    failures = tmp_path / "health" / "failures"
+    failures.mkdir(parents=True)
+    for day in range(1, 8):
+        for suffix in ("json", "web.log"):
+            old = failures / f"old{day}.{suffix}"
+            old.write_text("x")
+            stamp = 1_700_000_000 + day * 86_400
+            os.utime(old, (stamp, stamp))
+    result, health, _ = run_monitor(tmp_path, probe_ok=False, mark_ok=True)
+    assert result.returncode == 1, result.stderr
+    names = {path.name for path in (health / "failures").iterdir()}
+    # The newest five failures stay: this boot and old7 down to old4.
+    assert {"test-boot.json", "test-boot.web.log"} <= names
+    for day in range(4, 8):
+        assert {f"old{day}.json", f"old{day}.web.log"} <= names
+    assert not any(name.startswith(f"old{day}.") for day in range(1, 4) for name in names)

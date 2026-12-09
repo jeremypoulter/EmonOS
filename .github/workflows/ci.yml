@@ -98,7 +98,7 @@ jobs:
     uses: ./.github/workflows/build-debian.yml
     with:
       target: rpi4
-      fixtures: false
+      fixtures: true
 
   build-debian-x86-64-vm:
     name: Build debian x86-64-vm
