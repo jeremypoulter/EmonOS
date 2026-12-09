@@ -30,6 +30,9 @@ which 1.13 rejects and both versions infer from the `.img` file names.
 - RAUC compatible string is `emonos-debian-<board>`, so bundles cannot cross.
 - `/var` is a tmpfs, so `/var/lib/docker` and `/var/lib/containerd` are bind
   mounted from the data partition, and `DOCKER_HOST` points at `/run/docker.sock`.
+- Units are enabled by systemd presets (`rootfs-overlay/usr/lib/systemd/system-preset/`):
+  EmonOS's own and those in Debian's `90-systemd.preset`, and nothing else.
+  To enable another unit, add it to `10-emonos.preset`.
 - The x86-64 VM uses Debian's cloud kernel (`linux-image-cloud-amd64`), which
   has no USB or SD drivers, so the image boots in a VM but not on hardware.
 - The kernel slot carries an initrd (squashfs is a module). `panic=10` is set
