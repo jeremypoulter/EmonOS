@@ -13,7 +13,7 @@
       "customType": "regex",
       "managerFilePatterns": ["/^debian/mkosi\\.conf$/"],
       "matchStrings": [
-        "^\\s+(?<depName>docker-ce|docker-ce-cli|docker-compose-plugin|containerd\\.io)=(?<currentValue>\\S+)\\s*$"
+        "(?:^|\\r?\\n)\\s+(?<depName>docker-ce|docker-ce-cli|docker-compose-plugin|containerd\\.io)=(?<currentValue>\\S+)"
       ],
       "datasourceTemplate": "deb",
       "registryUrlTemplate": "https://download.docker.com/linux/debian?suite=trixie&components=stable&binaryArch=amd64",
