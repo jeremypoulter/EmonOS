@@ -154,13 +154,11 @@ rm -f "$root"/etc/ssh/ssh_host_*
 mkdir -p "$root/opt/emonos" "$root/mnt/boot"
 cp "$common/app/docker-compose.yml" "$common/app/images.lock" "$root/opt/emonos/"
 "$common/app/images-env.sh" "$common/app/images.lock" > "$root/opt/emonos/.env"
-systemctl --root="$root" enable systemd-networkd systemd-resolved docker \
-    mnt-data.mount var-lib-docker.mount var-lib-containerd.mount var.mount mnt-boot.mount etc-ssh.mount \
-    emonos-first-boot.service emonos-preload.service emonos-app.service \
-    emonos-persist.service emonos-health.service
-if test "$board" = rpi4; then
-    systemctl --root="$root" enable emonos-tryboot.service
-fi
+# Enable units from the presets in rootfs-overlay (10-emonos.preset and
+# 99-emonos.preset): EmonOS's own, the ones Debian's 90-systemd.preset
+# chooses, and nothing else. mkosi already ran preset-all, but before the
+# overlay above added the EmonOS units and presets.
+systemctl --root="$root" preset-all
 # Development only: passwordless root, matching the Buildroot variant.
 sed -i 's/^root:[^:]*:/root::/' "$root/etc/shadow"
 
