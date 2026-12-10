@@ -109,8 +109,30 @@ echo "EmonOS health: slot $slot version $version failed after $(($(clock) - star
 # and the reboot below.
 record "$directory/failures/$boot_id.json" failed || true
 echo "EmonOS health: slot $slot version $version failed: $reason" >&2
+# Keep what the console cannot hold on the data partition, next to the record,
+# so it survives the reboot below: the web container's log, the probe's own
+# error and what the web port answers with. Each write is bounded like record():
+# the file is opened by a bounded tee, not by this shell, so a stalled data disk
+# cannot hold the reboot. At most 3+3+3+3+3+2+3 = 20s.
+# Keep only the newest five failures (this one included), and cap the web log,
+# so a failure that repeats on every boot cannot fill the data partition.
+# The inner script expands its own $1, not this shell's.
+# shellcheck disable=SC2016
+timeout 3 sh -c 'ls -t "$1"/*.json 2>/dev/null | tail -n +6 | while read -r old; do
+    base=${old%.json}
+    rm -f "$base.json" "$base.web.log" "$base.http.txt" "$base.probe.log"
+done' sh "$directory/failures" || true
+failure_files="$directory/failures/$boot_id"
+{ timeout 3 docker logs --tail 300 emonos-web-1 2>&1 | head -c 262144 || true; } |
+    timeout 3 tee "$failure_files.web.log" >/dev/null || true
+{ timeout 3 curl -sS -i --max-time 2 http://127.0.0.1/ 2>&1 | head -c 4096 || true; } |
+    timeout 3 tee "$failure_files.http.txt" >/dev/null || true
+{ cat "$probe_log" 2>/dev/null || true; } |
+    timeout 2 tee "$failure_files.probe.log" >/dev/null || true
+timeout 3 sync || true
 # Say why the application was not up: its unit state and recent journal, and
-# the container list. Bounded (3+4+4s, plus up to 18s for the record) and within the 60s that TimeoutStartSec=3960 leaves after
+# the container list. Bounded (3+4+4s, plus up to 18s for the record and 20s for
+# the failure files above) and within the 60s that TimeoutStartSec=3960 leaves after
 # the worst case 3600s preload wait plus 300s window, so a wedged docker daemon
 # or journal cannot delay the reboot or cut off the record.
 {

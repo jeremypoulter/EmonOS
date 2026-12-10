@@ -45,7 +45,7 @@ jobs:
           private-key: ${{ secrets.RENOVATE_APP_PRIVATE_KEY }}
 
       - name: Validate Renovate configuration
-        run: npx --yes --package renovate@39 -- renovate-config-validator .github/renovate-global.json renovate.json
+        run: npx --yes --package renovate@45 -- renovate-config-validator .github/renovate-global.json renovate.json
 
       - name: Run Renovate
         uses: renovatebot/github-action@0f8f1d776438c9c3eac685549bef128e74fc332d # v48.0.2

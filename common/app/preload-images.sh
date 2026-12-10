@@ -56,6 +56,7 @@ mkdir -p "$target_dir/mnt/boot"
 rm -f "$target_dir/mnt/boot/.keep" # stale from earlier incremental builds
 ln -sf ../mnt-data.mount "$target_dir/etc/systemd/system/local-fs.target.wants/mnt-data.mount"
 ln -sf ../var-lib-docker.mount "$target_dir/etc/systemd/system/local-fs.target.wants/var-lib-docker.mount"
+ln -sf ../var-lib-containerd.mount "$target_dir/etc/systemd/system/local-fs.target.wants/var-lib-containerd.mount"
 ln -sf ../var.mount "$target_dir/etc/systemd/system/local-fs.target.wants/var.mount"
 ln -sf ../emonos-first-boot.service "$target_dir/etc/systemd/system/local-fs.target.wants/emonos-first-boot.service"
 ln -sf ../etc-ssh.mount "$target_dir/etc/systemd/system/multi-user.target.wants/etc-ssh.mount"
