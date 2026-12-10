@@ -45,7 +45,13 @@ class _Handler(BaseHTTPRequestHandler):
         except ValueError:
             length = -1
         if 0 < length <= MAX_BODY:
-            self.rfile.read(length)
+            try:
+                if len(self.rfile.read(length)) != length:
+                    self.close_connection = True  # client stopped short
+            except OSError:  # timeout: partial body; audit the rejection and drop the connection
+                self.close_connection = True
+                audit.info("%s %s op=%s status=%d drain=timeout", self.command, self.path, name, status)
+                return
         elif length != 0:
             self.close_connection = True
         self._reply(status, body, name)

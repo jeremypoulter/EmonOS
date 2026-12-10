@@ -155,7 +155,8 @@ def test_rejected_request_keeps_connection_usable(api):
     conn.close()
 
 
-def test_stalled_partial_body_times_out(api, monkeypatch):
+def test_stalled_partial_body_times_out(api, monkeypatch, caplog):
+    caplog.set_level(logging.INFO, logger="emonos.supervisor.audit")
     from emonos_supervisor import server
     monkeypatch.setattr(server._Handler, "timeout", 0.5)
     raw = socket.socket(socket.AF_UNIX)
@@ -164,3 +165,4 @@ def test_stalled_partial_body_times_out(api, monkeypatch):
     raw.settimeout(5)
     assert raw.recv(1) == b""  # server gave up and closed
     raw.close()
+    assert any("status=401" in r.getMessage() and "drain=timeout" in r.getMessage() for r in caplog.records)
