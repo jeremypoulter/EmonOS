@@ -46,7 +46,11 @@ jobs:
 
       - name: Find a newer Buildroot release tag
         id: next
-        run: echo "tag=$(ci/buildroot-next-tag.sh)" >> "$GITHUB_OUTPUT"
+        run: |
+          # Assign first so a lookup failure fails the step instead of
+          # being swallowed by echo.
+          tag=$(ci/buildroot-next-tag.sh)
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
 
       - name: Open the bump PR
         if: steps.next.outputs.tag != ''
@@ -55,17 +59,21 @@ jobs:
           TAG: ${{ steps.next.outputs.tag }}
         run: |
           branch="deps/buildroot-$TAG"
-          if git ls-remote --exit-code --heads origin "$branch" >/dev/null; then
-            echo "$branch already exists; nothing to do."
+          if [ -n "$(gh pr list --head "$branch" --state all --json number --jq '.[].number')" ]; then
+            echo "A PR for $branch already exists; nothing to do."
             exit 0
           fi
-          git -C buildroot checkout --quiet "refs/tags/$TAG"
-          git config user.name "EmonOS Renovate"
-          git config user.email "renovate@users.noreply.github.com"
-          git checkout -b "$branch"
-          git add buildroot
-          git commit -m "buildroot: bump submodule to $TAG"
-          git push origin "$branch"
+          # No PR yet. Reuse the branch if an earlier run pushed it and then
+          # failed before creating the PR.
+          if ! git ls-remote --exit-code --heads origin "$branch" >/dev/null; then
+            git -C buildroot checkout --quiet "refs/tags/$TAG"
+            git config user.name "EmonOS Renovate"
+            git config user.email "renovate@users.noreply.github.com"
+            git checkout -b "$branch"
+            git add buildroot
+            git commit -m "buildroot: bump submodule to $TAG"
+            git push origin "$branch"
+          fi
           gh pr create --base "${GITHUB_REF_NAME}" --head "$branch" \
             --title "buildroot: bump submodule to $TAG" \
             --label area:deps \
