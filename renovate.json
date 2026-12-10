@@ -5,6 +5,27 @@
   "dependencyDashboard": true,
   "labels": ["area:deps"],
   "prConcurrentLimit": 5,
-  "enabledManagers": ["github-actions"],
-  "pinDigests": true
+  "enabledManagers": ["github-actions", "custom.regex"],
+  "pinDigests": true,
+  "customManagers": [
+    {
+      "description": "Docker packages pinned in the Debian image (debian/mkosi.conf), from Docker's apt repository",
+      "customType": "regex",
+      "managerFilePatterns": ["/^debian/mkosi\\.conf$/"],
+      "matchStrings": [
+        "(?:^|\\r?\\n)\\s+(?<depName>docker-ce|docker-ce-cli|docker-compose-plugin|containerd\\.io)=(?<currentValue>\\S+)"
+      ],
+      "datasourceTemplate": "deb",
+      "registryUrlTemplate": "https://download.docker.com/linux/debian?suite=trixie&components=stable&binaryArch=amd64",
+      "versioningTemplate": "deb"
+    }
+  ],
+  "packageRules": [
+    {
+      "description": "Keep the Docker packages in step: bump them together in one PR",
+      "matchManagers": ["custom.regex"],
+      "matchFileNames": ["debian/mkosi.conf"],
+      "groupName": "Debian image: Docker packages"
+    }
+  ]
 }
