@@ -159,6 +159,7 @@ def test_stalled_partial_body_times_out(api, monkeypatch, caplog):
     caplog.set_level(logging.INFO, logger="emonos.supervisor.audit")
     from emonos_supervisor import server
     monkeypatch.setattr(server._Handler, "timeout", 0.5)
+    monkeypatch.setattr(server, "BODY_DEADLINE", 0.5)
     raw = socket.socket(socket.AF_UNIX)
     raw.connect(api)
     raw.sendall(b"POST /v1/operations/echo HTTP/1.1\r\nAuthorization: Bearer wrong\r\nContent-Length: 2\r\n\r\n{")
@@ -166,3 +167,23 @@ def test_stalled_partial_body_times_out(api, monkeypatch, caplog):
     assert raw.recv(1) == b""  # server gave up and closed
     raw.close()
     assert any("status=401" in r.getMessage() and "drain=timeout" in r.getMessage() for r in caplog.records)
+
+
+def test_slow_trickle_body_hits_total_deadline(api, monkeypatch):
+    import time
+    from emonos_supervisor import server
+    monkeypatch.setattr(server, "BODY_DEADLINE", 0.6)
+    raw = socket.socket(socket.AF_UNIX)
+    raw.connect(api)
+    raw.sendall(b"POST /v1/operations/echo HTTP/1.1\r\nAuthorization: Bearer wrong\r\nContent-Length: 20\r\n\r\n")
+    raw.settimeout(5)
+    start = time.monotonic()
+    try:
+        for _ in range(20):  # one byte every 0.2s: never idle for the 10s socket timeout
+            raw.sendall(b"x")
+            time.sleep(0.2)
+    except OSError:
+        pass  # server closed on us
+    assert raw.recv(1) == b""
+    assert time.monotonic() - start < 4
+    raw.close()

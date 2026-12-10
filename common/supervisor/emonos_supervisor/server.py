@@ -4,6 +4,7 @@ import json
 import logging
 import os
 import socketserver
+import time
 from http.server import BaseHTTPRequestHandler
 
 from . import API_VERSION, auth
@@ -12,6 +13,7 @@ from .registry import UnknownOperation
 audit = logging.getLogger("emonos.supervisor.audit")
 PREFIX = f"/{API_VERSION}/operations"
 MAX_BODY = 64 * 1024
+BODY_DEADLINE = 10  # seconds for a whole request body
 
 
 class _Handler(BaseHTTPRequestHandler):
@@ -37,6 +39,29 @@ class _Handler(BaseHTTPRequestHandler):
         self.close_connection = True
         super().send_error(code, message, explain)
 
+    def _read_body(self, length):
+        """Read exactly `length` bytes within BODY_DEADLINE seconds in total.
+
+        The socket timeout only bounds the gap between bytes; a slow trickle
+        would otherwise hold a thread indefinitely. Raises OSError on expiry.
+        """
+        deadline = time.monotonic() + BODY_DEADLINE
+        chunks, remaining = [], length
+        try:
+            while remaining:
+                left = deadline - time.monotonic()
+                if left <= 0:
+                    raise TimeoutError("body deadline")
+                self.connection.settimeout(left)
+                chunk = self.rfile.read1(remaining) if hasattr(self.rfile, "read1") else self.rfile.read(remaining)
+                if not chunk:
+                    break
+                chunks.append(chunk)
+                remaining -= len(chunk)
+        finally:
+            self.connection.settimeout(self.timeout)
+        return b"".join(chunks)
+
     def _reject(self, status, body, name="-"):
         # Drain a small unread body so the client can finish sending and the
         # connection stays usable; otherwise close it.
@@ -46,7 +71,7 @@ class _Handler(BaseHTTPRequestHandler):
             length = -1
         if 0 < length <= MAX_BODY:
             try:
-                if len(self.rfile.read(length)) != length:
+                if len(self._read_body(length)) != length:
                     self.close_connection = True  # client stopped short
             except OSError:  # timeout: partial body; audit the rejection and drop the connection
                 self.close_connection = True
@@ -76,7 +101,7 @@ class _Handler(BaseHTTPRequestHandler):
             length = int(self.headers.get("Content-Length", "0"))
             if not 0 <= length <= MAX_BODY:
                 return self._reject(413, {"error": "body too large"}, name)
-            raw = self.rfile.read(length) if length else b"{}"
+            raw = self._read_body(length) if length else b"{}"
             params = json.loads(raw or b"{}")
             if not isinstance(params, dict):
                 raise ValueError("params must be an object")
