@@ -1,0 +1,72 @@
+name: Buildroot tag bump
+
+# Renovate's submodule manager follows branches, not release tags, so this job
+# opens the PR when a new Buildroot release tag appears (#69). The PR runs the
+# normal CI; merge it only when the builds and tests are green.
+# Delete this workflow if the Buildroot build is dropped (#64).
+
+on:
+  schedule:
+    - cron: "17 4 * * 1"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: buildroot-bump
+  cancel-in-progress: false
+
+jobs:
+  bump:
+    name: Open Buildroot bump PR
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Preflight - GitHub App credentials
+        env:
+          RENOVATE_APP_ID: ${{ vars.RENOVATE_APP_ID }}
+          RENOVATE_APP_PRIVATE_KEY: ${{ secrets.RENOVATE_APP_PRIVATE_KEY }}
+        run: |
+          if [ -z "$RENOVATE_APP_ID" ] || [ -z "$RENOVATE_APP_PRIVATE_KEY" ]; then
+            echo "::error::Set the RENOVATE_APP_ID variable and RENOVATE_APP_PRIVATE_KEY secret (the Renovate GitHub App)."
+            exit 1
+          fi
+
+      - name: Create GitHub App token
+        id: app-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          app-id: ${{ vars.RENOVATE_APP_ID }}
+          private-key: ${{ secrets.RENOVATE_APP_PRIVATE_KEY }}
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          submodules: true
+          token: ${{ steps.app-token.outputs.token }}
+
+      - name: Find a newer Buildroot release tag
+        id: next
+        run: echo "tag=$(ci/buildroot-next-tag.sh)" >> "$GITHUB_OUTPUT"
+
+      - name: Open the bump PR
+        if: steps.next.outputs.tag != ''
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          TAG: ${{ steps.next.outputs.tag }}
+        run: |
+          branch="deps/buildroot-$TAG"
+          if git ls-remote --exit-code --heads origin "$branch" >/dev/null; then
+            echo "$branch already exists; nothing to do."
+            exit 0
+          fi
+          git -C buildroot checkout --quiet "refs/tags/$TAG"
+          git config user.name "EmonOS Renovate"
+          git config user.email "renovate@users.noreply.github.com"
+          git checkout -b "$branch"
+          git add buildroot
+          git commit -m "buildroot: bump submodule to $TAG"
+          git push origin "$branch"
+          gh pr create --base "${GITHUB_REF_NAME}" --head "$branch" \
+            --title "buildroot: bump submodule to $TAG" \
+            --label area:deps \
+            --body "Automated bump to Buildroot release \`$TAG\` (#69). Review the release notes for package changes (Docker, containerd, RAUC, busybox) and merge only when all builds and VM tests are green."
