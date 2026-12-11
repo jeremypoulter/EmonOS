@@ -1,0 +1,81 @@
+name: Raspberry Pi boot packages bump
+
+# debian/rpi-boot.lock pins the Raspberry Pi OS kernel and firmware by sha256.
+# Renovate cannot recompute a checksum, so this job refreshes the lock from the
+# archive index and opens a PR when anything is newer (#74). The PR runs the
+# normal CI; merge it only when the builds and tests are green.
+
+on:
+  schedule:
+    - cron: "47 4 * * 1"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: rpi-boot-bump
+  cancel-in-progress: false
+
+jobs:
+  bump:
+    name: Open Pi boot packages bump PR
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Preflight - GitHub App credentials
+        env:
+          RENOVATE_APP_ID: ${{ vars.RENOVATE_APP_ID }}
+          RENOVATE_APP_PRIVATE_KEY: ${{ secrets.RENOVATE_APP_PRIVATE_KEY }}
+        run: |
+          if [ -z "$RENOVATE_APP_ID" ] || [ -z "$RENOVATE_APP_PRIVATE_KEY" ]; then
+            echo "::error::Set the RENOVATE_APP_ID variable and RENOVATE_APP_PRIVATE_KEY secret (the Renovate GitHub App)."
+            exit 1
+          fi
+
+      - name: Create GitHub App token
+        id: app-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          app-id: ${{ vars.RENOVATE_APP_ID }}
+          private-key: ${{ secrets.RENOVATE_APP_PRIVATE_KEY }}
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          submodules: false
+          token: ${{ steps.app-token.outputs.token }}
+
+      - name: Refresh the lock from the archive index
+        run: python3 -I ci/update-rpi-boot-lock.py
+
+      - name: Open the bump PR
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+        run: |
+          if git diff --quiet -- debian/rpi-boot.lock; then
+            echo "debian/rpi-boot.lock is already current."
+            exit 0
+          fi
+          kernel=$(sed -n 's/^kernel.version=//p' debian/rpi-boot.lock)
+          firmware=$(sed -n 's/^firmware.version=//p' debian/rpi-boot.lock)
+          # Branch names cannot hold ':' or '~'; the versions are otherwise safe.
+          slug=$(printf '%s_%s' "$kernel" "$firmware" | tr -c 'A-Za-z0-9.+_-' '-')
+          branch="deps/rpi-boot-$slug"
+          title="rpi boot: kernel $kernel, firmware $firmware"
+          if [ -n "$(gh pr list --head "$branch" --state all --json number --jq '.[].number')" ]; then
+            echo "A PR for $branch already exists; nothing to do."
+            exit 0
+          fi
+          # No PR yet. Reuse the branch if an earlier run pushed it and then
+          # failed before creating the PR.
+          if ! git ls-remote --exit-code --heads origin "$branch" >/dev/null; then
+            git config user.name "EmonOS Renovate"
+            git config user.email "renovate@users.noreply.github.com"
+            git checkout -b "$branch"
+            git add debian/rpi-boot.lock
+            git commit -m "$title"
+            git push origin "$branch"
+          fi
+          gh pr create --base "${GITHUB_REF_NAME}" --head "$branch" \
+            --title "$title" \
+            --label area:deps \
+            --body "Automated refresh of \`debian/rpi-boot.lock\` from the Raspberry Pi OS archive index (#74). Merge only when the Debian rpi4 build and tests are green; the Pi 4 bench re-test is the real check for a new kernel."
