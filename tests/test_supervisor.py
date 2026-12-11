@@ -1,0 +1,189 @@
+"""Host-only tests for the supervisor API: auth, allow-list, audit log, install."""
+
+import http.client
+import json
+import logging
+import socket
+import subprocess
+import sys
+import threading
+from pathlib import Path
+
+import pytest
+
+SUPERVISOR = Path(__file__).parents[1] / "common/supervisor"
+sys.path.insert(0, str(SUPERVISOR))
+
+from emonos_supervisor import auth  # noqa: E402
+from emonos_supervisor.registry import Registry  # noqa: E402
+from emonos_supervisor.server import Server  # noqa: E402
+from emonos_supervisor.operations import registry as builtin  # noqa: E402
+
+
+class UnixConn(http.client.HTTPConnection):
+    def __init__(self, path):
+        super().__init__("localhost")
+        self.path = path
+
+    def connect(self):
+        self.sock = socket.socket(socket.AF_UNIX)
+        self.sock.connect(self.path)
+
+
+@pytest.fixture
+def api(tmp_path):
+    reg = Registry()
+    reg.register("echo", kind="write")(lambda p: {"got": p})
+    reg.register("boom")(lambda p: 1 / 0)
+    sock = str(tmp_path / "s.sock")
+    server = Server(sock, reg, "secret")
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    yield sock
+    server.shutdown()
+    server.server_close()
+
+
+def call(sock, method, path, body=None, token="secret"):
+    conn = UnixConn(sock)
+    headers = {"Authorization": f"Bearer {token}"} if token else {}
+    conn.request(method, path, json.dumps(body) if body is not None else None, headers)
+    resp = conn.getresponse()
+    data = json.loads(resp.read())
+    conn.close()
+    return resp.status, data
+
+
+def test_requires_token(api):
+    assert call(api, "GET", "/v1/operations", token=None)[0] == 401
+    assert call(api, "GET", "/v1/operations", token="wrong")[0] == 401
+    assert call(api, "POST", "/v1/operations/echo", {}, token="wrong")[0] == 401
+
+
+def test_lists_and_calls_allow_listed_operations(api):
+    assert call(api, "GET", "/v1/operations")[1]["operations"] == ["boom", "echo"]
+    assert call(api, "POST", "/v1/operations/echo", {"a": 1}) == (200, {"result": {"got": {"a": 1}}})
+
+
+def test_unknown_operation_and_paths_rejected(api):
+    assert call(api, "POST", "/v1/operations/sh", {"cmd": "id"})[0] == 404
+    assert call(api, "POST", "/v1/operations/../etc", {})[0] == 404
+    assert call(api, "GET", "/v0/operations")[0] == 404
+
+
+def test_bad_body_and_failures_do_not_leak(api):
+    assert call(api, "POST", "/v1/operations/echo", [1])[0] == 400
+    status, data = call(api, "POST", "/v1/operations/boom", {})
+    assert status == 500 and "division" not in json.dumps(data)
+
+
+def test_every_call_is_audited(api, caplog):
+    with caplog.at_level(logging.INFO, logger="emonos.supervisor.audit"):
+        call(api, "POST", "/v1/operations/echo", {})
+        call(api, "GET", "/v1/operations", token="wrong")
+    text = caplog.text
+    assert "op=echo status=200" in text and "status=401" in text
+
+
+def test_socket_is_not_world_accessible(api):
+    assert (Path(api).stat().st_mode & 0o007) == 0
+
+
+def test_token_is_private_and_stable(tmp_path):
+    path = str(tmp_path / "d/token")
+    first = auth.load_or_create_token(path)
+    assert auth.load_or_create_token(path) == first
+    assert (Path(path).stat().st_mode & 0o777) == 0o600
+    assert auth.check(first, f"Bearer {first}") and not auth.check(first, first)
+
+
+def test_builtin_info_operation():
+    assert "info" in builtin.names()
+    assert builtin.call("info")["supervisor"]
+
+
+def test_install_script_and_builds_wire_it(tmp_path):
+    subprocess.run(["sh", str(SUPERVISOR / "install.sh"), str(tmp_path)], check=True)
+    assert (tmp_path / "usr/lib/emonos/supervisor/emonos_supervisor/__main__.py").exists()
+    assert (tmp_path / "usr/libexec/emonos-supervisor").stat().st_mode & 0o111
+    assert (tmp_path / "etc/systemd/system/multi-user.target.wants/emonos-supervisor.service").is_symlink()
+    root = Path(__file__).parents[1]
+    assert "supervisor/install.sh" in (root / "common/ota/prepare-target.sh").read_text()
+    assert "python3" in (root / "debian/mkosi.conf").read_text()
+    assert "BR2_PACKAGE_PYTHON3" in (root / "buildroot-external/Config.in").read_text()
+
+
+def test_rejections_are_audited_and_do_not_poison_the_connection(api, caplog):
+    with caplog.at_level(logging.INFO, logger="emonos.supervisor.audit"):
+        conn = UnixConn(api)
+        conn.request("POST", "/v1/operations/echo", "{}", {"Authorization": "Bearer wrong"})
+        assert conn.getresponse().status == 401
+        conn.close()
+        conn = UnixConn(api)
+        conn.request("DELETE", "/v1/operations/echo", None, {"Authorization": "Bearer secret"})
+        assert conn.getresponse().status == 501
+        conn.close()
+    assert "DELETE" in caplog.text and "status=501" in caplog.text
+
+
+def test_deeply_nested_json_is_a_bad_request(api):
+    assert call(api, "POST", "/v1/operations/echo", None)[0] == 200
+    conn = UnixConn(api)
+    conn.request("POST", "/v1/operations/echo", "[" * 3000 + "]" * 3000, {"Authorization": "Bearer secret"})
+    assert conn.getresponse().status == 400
+
+
+def test_token_in_cwd_and_existing_file_mode(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    assert auth.load_or_create_token("t.token")
+    loose = tmp_path / "loose"
+    loose.write_text("")
+    loose.chmod(0o644)
+    auth.load_or_create_token(str(loose))
+    assert (loose.stat().st_mode & 0o777) == 0o600
+
+
+def test_rejected_request_keeps_connection_usable(api):
+    conn = UnixConn(api)
+    conn.request("POST", "/v1/operations/echo", "{}", {"Authorization": "Bearer wrong"})
+    resp = conn.getresponse()
+    assert resp.status == 401
+    resp.read()
+    sock = conn.sock
+    conn.request("POST", "/v1/operations/echo", "{}", {"Authorization": "Bearer secret"})
+    assert conn.getresponse().status == 200
+    assert conn.sock is sock
+    conn.close()
+
+
+def test_stalled_partial_body_times_out(api, monkeypatch, caplog):
+    caplog.set_level(logging.INFO, logger="emonos.supervisor.audit")
+    from emonos_supervisor import server
+    monkeypatch.setattr(server._Handler, "timeout", 0.5)
+    monkeypatch.setattr(server, "BODY_DEADLINE", 0.5)
+    raw = socket.socket(socket.AF_UNIX)
+    raw.connect(api)
+    raw.sendall(b"POST /v1/operations/echo HTTP/1.1\r\nAuthorization: Bearer wrong\r\nContent-Length: 2\r\n\r\n{")
+    raw.settimeout(5)
+    assert raw.recv(1) == b""  # server gave up and closed
+    raw.close()
+    assert any("status=401" in r.getMessage() and "drain=timeout" in r.getMessage() for r in caplog.records)
+
+
+def test_slow_trickle_body_hits_total_deadline(api, monkeypatch):
+    import time
+    from emonos_supervisor import server
+    monkeypatch.setattr(server, "BODY_DEADLINE", 0.6)
+    raw = socket.socket(socket.AF_UNIX)
+    raw.connect(api)
+    raw.sendall(b"POST /v1/operations/echo HTTP/1.1\r\nAuthorization: Bearer wrong\r\nContent-Length: 20\r\n\r\n")
+    raw.settimeout(5)
+    start = time.monotonic()
+    try:
+        for _ in range(20):  # one byte every 0.2s: never idle for the 10s socket timeout
+            raw.sendall(b"x")
+            time.sleep(0.2)
+    except OSError:
+        pass  # server closed on us
+    assert raw.recv(1) == b""
+    assert time.monotonic() - start < 4
+    raw.close()

@@ -6,6 +6,7 @@ directory=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
 keys=${EMONOS_RAUC_KEY_DIR:?run make rauc_dev_keys and build via the top-level Makefile}
 version=${EMONOS_VERSION:?missing EMONOS_VERSION}
 fault=${EMONOS_APP_FAULT:-none}
+"$directory/../supervisor/install.sh" "$target"
 fault_file="$target/etc/systemd/system/emonos-app.service.d/wp7-fault.conf"
 case "$fault" in
     none)
