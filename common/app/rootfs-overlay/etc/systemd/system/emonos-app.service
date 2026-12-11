@@ -1,7 +1,8 @@
 [Unit]
 Description=EmonOS application stack
 Requires=docker.service emonos-preload.service
-After=docker.service emonos-preload.service
+After=docker.service emonos-preload.service emonos-supervisor.service
+Wants=emonos-supervisor.service
 RequiresMountsFor=/mnt/data
 
 [Service]

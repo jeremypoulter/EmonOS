@@ -29,6 +29,8 @@ services:
     volumes:
       - /mnt/data/emoncms/phpfina:/var/opt/emoncms/phpfina
       - /mnt/data/emoncms/phptimeseries:/var/opt/emoncms/phptimeseries
+      # Supervisor API socket: mounted into the web container only.
+      - /run/emonos:/run/emonos
     depends_on:
       db: {condition: service_healthy}
       redis: {condition: service_healthy}
