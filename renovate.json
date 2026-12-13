@@ -18,9 +18,25 @@
       "datasourceTemplate": "deb",
       "registryUrlTemplate": "https://download.docker.com/linux/debian?suite=trixie&components=stable&binaryArch=amd64",
       "versioningTemplate": "deb"
+    },
+    {
+      "description": "Upstream application images pinned by tag and index digest in common/app/images.lock (web is the emoncms-docker fork image, handled separately)",
+      "customType": "regex",
+      "managerFilePatterns": ["/^common/app/images\\.lock$/"],
+      "matchStrings": [
+        "(?:^|\\r?\\n)(?:db|redis|mqtt)\\.source=(?<depName>[^:@\\s]+):(?<currentValue>[^@\\s]+)@(?<currentDigest>sha256:[a-f0-9]{64})"
+      ],
+      "datasourceTemplate": "docker",
+      "versioningTemplate": "docker"
     }
   ],
   "packageRules": [
+    {
+      "description": "Application images in common/app/images.lock: one PR per image",
+      "matchManagers": ["custom.regex"],
+      "matchFileNames": ["common/app/images.lock"],
+      "commitMessageTopic": "application image {{depName}}"
+    },
     {
       "description": "Keep the Docker packages in step: bump them together in one PR",
       "matchManagers": ["custom.regex"],
