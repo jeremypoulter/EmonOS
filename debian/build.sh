@@ -86,12 +86,12 @@ printf '%s\n' 'Types: deb' \
     'Suites: trixie-security' 'Components: main' "Signed-By: $keyring" \
     > "$sandbox/etc/apt/sources.list.d/mkosi.sources"
 
-# Modules the initrd needs to mount a slot: squashfs plus the virtio disks the
-# VM uses, and the common SATA, NVMe, USB and SD controllers so the same image
-# also finds its disk on x86 hardware.
+# Modules the initrd needs to mount a slot: squashfs plus the disk drivers.
+# x86-64-vm uses Debian's cloud kernel, which has the virtio, SATA and NVMe
+# drivers but no USB or SD ones, so it boots in a VM, not from a USB stick.
 # The Pi's kernel builds the controllers in; only squashfs is a module there.
 case $board in
-x86-64-vm) initrd_modules=squashfs,virtio_pci,virtio_blk,virtio_scsi,ahci,nvme,sd_mod,usb-storage,uas,xhci_pci,mmc_block,sdhci_pci ;;
+x86-64-vm) initrd_modules=squashfs,virtio_pci,virtio_blk,virtio_scsi,ahci,nvme,sd_mod ;;
 rpi4) initrd_modules=squashfs ;;
 esac
 
@@ -154,13 +154,11 @@ rm -f "$root"/etc/ssh/ssh_host_*
 mkdir -p "$root/opt/emonos" "$root/mnt/boot"
 cp "$common/app/docker-compose.yml" "$common/app/images.lock" "$root/opt/emonos/"
 "$common/app/images-env.sh" "$common/app/images.lock" > "$root/opt/emonos/.env"
-systemctl --root="$root" enable systemd-networkd systemd-resolved docker \
-    mnt-data.mount var-lib-docker.mount var-lib-containerd.mount var.mount mnt-boot.mount etc-ssh.mount \
-    emonos-first-boot.service emonos-preload.service emonos-app.service \
-    emonos-persist.service emonos-health.service
-if test "$board" = rpi4; then
-    systemctl --root="$root" enable emonos-tryboot.service
-fi
+# Enable units from the presets in rootfs-overlay (10-emonos.preset and
+# 99-emonos.preset): EmonOS's own, the ones Debian's 90-systemd.preset
+# chooses, and nothing else. mkosi already ran preset-all, but before the
+# overlay above added the EmonOS units and presets.
+systemctl --root="$root" preset-all
 # Development only: passwordless root, matching the Buildroot variant.
 sed -i 's/^root:[^:]*:/root::/' "$root/etc/shadow"
 
@@ -248,6 +246,10 @@ x86-64-vm)
     mkdir -p "$kdir"
     cp "$work/rootfs.vmlinuz" "$kdir/bzImage"
     mv "$root/usr/lib/emonos/initrd" "$kdir/initrd"
+    # The kernel package also leaves the kernel, its config and a full initrd
+    # (built before mkosi.postinst.chroot limits the modules) in /boot; the
+    # kernel slot has its own copies.
+    find "$root/boot" -mindepth 1 -delete
     mksquashfs "$kdir" "$images/kernel.img" -noappend -comp gzip -all-root >/dev/null
     test "$(wc -c < "$images/kernel.img")" -lt $((32 * 1024 * 1024))
     truncate -s 32M "$images/kernel.img"

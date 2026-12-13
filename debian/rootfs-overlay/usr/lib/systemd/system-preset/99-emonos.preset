@@ -1,0 +1,5 @@
+# Anything not enabled by 10-emonos.preset or Debian's 90-systemd.preset stays
+# off: for example nftables (its default ruleset starts with "flush ruleset"),
+# dpkg-db-backup (the dpkg database is deleted at build time) and e2scrub
+# (LVM only).
+disable *
