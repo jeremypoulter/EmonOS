@@ -5,9 +5,20 @@
   "dependencyDashboard": true,
   "labels": ["area:deps"],
   "prConcurrentLimit": 5,
-  "enabledManagers": ["github-actions", "custom.regex"],
+  "enabledManagers": ["github-actions", "custom.regex", "dockerfile", "pip_requirements"],
   "pinDigests": true,
   "customManagers": [
+    {
+      "description": "actionlint version passed to raven-actions/actionlint in the CI lint job",
+      "customType": "regex",
+      "managerFilePatterns": ["/^\\.github/workflows/ci\\.yml$/"],
+      "matchStrings": [
+        "uses: raven-actions/actionlint@[^\\n]*\\n\\s+with:\\n\\s+version: '(?<currentValue>[^']+)'"
+      ],
+      "datasourceTemplate": "github-releases",
+      "depNameTemplate": "rhysd/actionlint",
+      "extractVersionTemplate": "^v(?<version>.+)$"
+    },
     {
       "description": "Docker packages pinned in the Debian image (debian/mkosi.conf), from Docker's apt repository",
       "customType": "regex",
@@ -21,6 +32,18 @@
     }
   ],
   "packageRules": [
+    {
+      "description": "Ubuntu 26.04 for the Buildroot builder is parked (#104); keep the builder on the 24.04 LTS line until the base choice is made",
+      "matchManagers": ["dockerfile"],
+      "matchPackageNames": ["ubuntu"],
+      "matchUpdateTypes": ["major"],
+      "enabled": false
+    },
+    {
+      "description": "Builder images and test tooling: one PR per dependency",
+      "matchManagers": ["dockerfile", "pip_requirements"],
+      "labels": ["area:deps", "area:ci"]
+    },
     {
       "description": "Keep the Docker packages in step: bump them together in one PR",
       "matchManagers": ["custom.regex"],
