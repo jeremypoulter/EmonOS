@@ -7,6 +7,16 @@
   "prConcurrentLimit": 5,
   "enabledManagers": ["github-actions", "custom.regex", "dockerfile", "pip_requirements"],
   "pinDigests": true,
+  "ignorePaths": [
+    "**/node_modules/**",
+    "**/bower_components/**",
+    "**/vendor/**",
+    "**/examples/**",
+    "**/__tests__/**",
+    "**/test/**",
+    "**/__fixtures__/**",
+    "**/.pnpm-store/**"
+  ],
   "customManagers": [
     {
       "description": "actionlint version passed to raven-actions/actionlint in the CI lint job",
