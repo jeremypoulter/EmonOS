@@ -26,9 +26,9 @@ Version: 1:6.18.9-1+rpt1
 Filename: pool/main/l/linux/linux-image-6.18.9+rpt-rpi-v8_6.18.9-1+rpt1_arm64.deb
 SHA256: {c}
 
-Package: linux-image-6.18.70+rpt-rpi-2712
-Version: 1:6.18.70-1+rpt2
-Filename: pool/main/l/linux/linux-image-6.18.70+rpt-rpi-2712_6.18.70-1+rpt2_arm64.deb
+Package: linux-image-6.18.80+rpt-rpi-2712
+Version: 1:6.18.80-1+rpt1
+Filename: pool/main/l/linux/linux-image-6.18.80+rpt-rpi-2712_6.18.80-1+rpt1_arm64.deb
 SHA256: {c}
 
 Package: raspi-firmware
@@ -49,7 +49,7 @@ def test_picks_newest_v8_kernel_and_firmware_and_keeps_the_header(tmp_path):
         line.partition("=")[::2] for line in lock.read_text().splitlines() if "=" in line
     )
     assert lock.read_text().startswith("# header\n")
-    assert entries["kernel.version"] == "1:6.18.70-1+rpt2"  # 6.18.70 > 6.18.9 > 6.12.10; no 2712 flavour
+    assert entries["kernel.version"] == "1:6.18.70-1+rpt2"  # newer 2712 flavour (6.18.80) must be ignored
     assert entries["kernel.path"].endswith("linux-image-6.18.70%2Brpt-rpi-v8_6.18.70-1%2Brpt2_arm64.deb")
     assert entries["kernel.sha256"] == "b" * 64
     assert entries["firmware.version"] == "1:1.20261201-1"
