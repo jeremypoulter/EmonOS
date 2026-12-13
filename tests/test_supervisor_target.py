@@ -11,8 +11,9 @@ def test_supervisor_api_on_target(command) -> None:
     sock = "/run/emonos/supervisor.sock"
     token = command.run_check("cat /mnt/data/emonos/supervisor.token")[0].strip()
     assert len(token) == 64
-    mode = command.run_check("stat -c %a /mnt/data/emonos/supervisor.token")[0].strip()
-    assert mode == "600"
+    # Buildroot's busybox has no stat applet; ls -l shows the mode too.
+    mode = command.run_check("ls -l /mnt/data/emonos/supervisor.token")[0]
+    assert mode.startswith("-rw-------"), mode
 
     base = f"curl -s -o /dev/null -w '%{{http_code}}' --unix-socket {sock} http://localhost"
     assert command.run_check(f"{base}/v1/operations")[0] == "401"
