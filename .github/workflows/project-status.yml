@@ -44,6 +44,7 @@ jobs:
     steps:
       - name: Update Status
         run: |
+          # shellcheck disable=SC2016  # GraphQL variables, not shell
           set -euo pipefail
           if [ -z "$GH_TOKEN" ]; then
             echo "::warning::PROJECT_TOKEN secret is not set; skipping"
