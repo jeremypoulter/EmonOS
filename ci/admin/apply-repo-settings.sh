@@ -49,7 +49,10 @@ if [ "$dry_run" = true ]; then
     exit 0
 fi
 
-id=$(gh api "repos/$repo/rulesets" --jq ".[] | select(.name == \"$name\") | .id" | head -n 1)
+# Only this repository's own rulesets (not ones inherited from an organisation,
+# which a repo admin cannot update), across every page.
+id=$(gh api --paginate "repos/$repo/rulesets?includes_parents=false&per_page=100" \
+    --jq ".[] | select(.name == \"$name\") | .id" | head -n 1)
 if [ -n "$id" ]; then
     echo "Updating ruleset '$name' ($id) on $repo"
     printf '%s' "$body" | gh api -X PUT "repos/$repo/rulesets/$id" --input - --jq '"ok: \(.name) \(.enforcement)"'
