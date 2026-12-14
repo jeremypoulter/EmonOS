@@ -27,3 +27,26 @@ def test_supervisor_api_on_target(command) -> None:
     info = json.loads("".join(body))["result"]
     assert info["hostname"] == "emonos"
     assert info["supervisor"]
+
+
+def test_supervisor_system_operations_on_target(command) -> None:
+    """Issue #15: rauc.status and services.status answer on the target; power operations are not invoked."""
+    token = command.run_check("cat /mnt/data/emonos/supervisor.token")[0].strip()
+    sock = "/run/emonos/supervisor.sock"
+
+    def call(op):
+        out = command.run_check(
+            f"curl -s --unix-socket {sock} -X POST http://localhost/v1/operations/{op} "
+            f"-H 'Authorization: Bearer {token}'"
+        )
+        return json.loads("".join(out))["result"]
+
+    rauc = call("rauc.status")
+    assert rauc["booted"]
+    assert rauc["slots"]
+    services = call("services.status")["services"]
+    assert services["emonos-supervisor.service"] == "active"
+    ops = json.loads("".join(command.run_check(
+        f"curl -s --unix-socket {sock} http://localhost/v1/operations -H 'Authorization: Bearer {token}'"
+    )))["operations"]
+    assert "system.reboot" in ops and "system.shutdown" in ops
