@@ -41,13 +41,13 @@ jobs:
       PR_TITLE: ${{ github.event.pull_request.title }}
       PR_BODY: ${{ github.event.pull_request.body }}
       ISSUE_NUMBER: ${{ github.event.issue.number }}
+      Q_STATUS: 'query($owner:String!,$number:Int!){ user(login:$owner){ projectV2(number:$number){ id field(name:"Status"){ ... on ProjectV2SingleSelectField { id options{ id name } } } } } }'
+      Q_ADD: 'mutation($project:ID!,$content:ID!){ addProjectV2ItemById(input:{projectId:$project,contentId:$content}){ item{ id } } }'
+      Q_SET: 'mutation($project:ID!,$item:ID!,$field:ID!,$option:String!){ updateProjectV2ItemFieldValue(input:{projectId:$project,itemId:$item,fieldId:$field,value:{singleSelectOptionId:$option}}){ projectV2Item{ id } } }'
     steps:
       - name: Update Status
         run: |
           set -euo pipefail
-          q_status='query($owner:String!,$number:Int!){ user(login:$owner){ projectV2(number:$number){ id field(name:"Status"){ ... on ProjectV2SingleSelectField { id options{ id name } } } } } }'
-          q_add='mutation($project:ID!,$content:ID!){ addProjectV2ItemById(input:{projectId:$project,contentId:$content}){ item{ id } } }'
-          q_set='mutation($project:ID!,$item:ID!,$field:ID!,$option:String!){ updateProjectV2ItemFieldValue(input:{projectId:$project,itemId:$item,fieldId:$field,value:{singleSelectOptionId:$option}}){ projectV2Item{ id } } }'
           if [ -z "$GH_TOKEN" ]; then
             echo "::warning::PROJECT_TOKEN secret is not set; skipping"
             exit 0
@@ -64,7 +64,7 @@ jobs:
           fi
           [ -n "$issues" ] || { echo "no linked issues"; exit 0; }
 
-          data=$(gh api graphql -f owner="$PROJECT_OWNER" -F number="$PROJECT_NUMBER" -f query="$q_status")
+          data=$(gh api graphql -f owner="$PROJECT_OWNER" -F number="$PROJECT_NUMBER" -f query="$Q_STATUS")
           project=$(jq -r .data.user.projectV2.id <<<"$data")
           field=$(jq -r .data.user.projectV2.field.id <<<"$data")
           option=$(jq -r --arg s "$status" '.data.user.projectV2.field.options[]|select(.name==$s)|.id' <<<"$data")
@@ -75,8 +75,8 @@ jobs:
             state=$(gh api "repos/$REPO/issues/$n" --jq 'if .pull_request then "pr" else .state end' 2>/dev/null || echo missing)
             [ "$state" = open ] || { echo "skip #$n ($state)"; continue; }
             node=$(gh api "repos/$REPO/issues/$n" --jq .node_id)
-            item=$(gh api graphql -f project="$project" -f content="$node" -f query="$q_add" \
+            item=$(gh api graphql -f project="$project" -f content="$node" -f query="$Q_ADD" \
               --jq .data.addProjectV2ItemById.item.id)
-            gh api graphql -f project="$project" -f item="$item" -f field="$field" -f option="$option" -f query="$q_set" >/dev/null
+            gh api graphql -f project="$project" -f item="$item" -f field="$field" -f option="$option" -f query="$Q_SET" >/dev/null
             echo "#$n -> $status"
           done
