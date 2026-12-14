@@ -85,6 +85,9 @@ def save_report_file(target_name: str, name: str, text: str) -> None:
         pass
 
 
+MAX_STATUS_FAILURES = 3
+
+
 def wait_for_app(command, budget: float = 900.0, interval: float = 4.0):
     """Wait for emonos-app, recording a status timeline as it goes.
 
@@ -94,11 +97,20 @@ def wait_for_app(command, budget: float = 900.0, interval: float = 4.0):
     """
     timeline: list[str] = []
     deadline = time.monotonic() + budget
+    failures = 0
     while (remaining := deadline - time.monotonic()) > 0:
         try:
             line = " ".join(command.run_check(APP_STATUS_COMMAND, timeout=min(120.0, remaining)))
         except Exception as error:
-            return False, timeline, f"console lost ({type(error).__name__}): guest likely rebooted"
+            # One slow serial exchange on a loaded runner is not a reboot. Give
+            # up only after repeated consecutive failures.
+            failures += 1
+            timeline.append(f"status query failed ({type(error).__name__}), attempt {failures}/{MAX_STATUS_FAILURES}")
+            if failures >= MAX_STATUS_FAILURES:
+                return False, timeline, f"console lost ({type(error).__name__}): guest likely rebooted"
+            time.sleep(interval)
+            continue
+        failures = 0
         timeline.append(line)
         if " app=active " in f" {line} ":
             return True, timeline, "started"
