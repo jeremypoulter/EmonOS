@@ -164,7 +164,10 @@ def test_stalled_partial_body_times_out(api, monkeypatch, caplog):
     raw.connect(api)
     raw.sendall(b"POST /v1/operations/echo HTTP/1.1\r\nAuthorization: Bearer wrong\r\nContent-Length: 2\r\n\r\n{")
     raw.settimeout(5)
-    assert raw.recv(1) == b""  # server gave up and closed
+    try:
+        assert raw.recv(1) == b""  # server gave up and closed
+    except ConnectionResetError:
+        pass  # a reset is also a close
     raw.close()
     assert any("status=401" in r.getMessage() and "drain=timeout" in r.getMessage() for r in caplog.records)
 
@@ -184,6 +187,56 @@ def test_slow_trickle_body_hits_total_deadline(api, monkeypatch):
             time.sleep(0.2)
     except OSError:
         pass  # server closed on us
-    assert raw.recv(1) == b""
+    try:
+        assert raw.recv(1) == b""
+    except ConnectionResetError:
+        pass  # closing with unread bytes may reset instead of a clean FIN
     assert time.monotonic() - start < 4
     raw.close()
+
+
+class _Result:
+    def __init__(self, stdout="", returncode=0):
+        self.stdout, self.returncode = stdout, returncode
+
+
+def test_system_operations_use_fixed_argv(monkeypatch):
+    from emonos_supervisor import operations
+    calls = []
+
+    def fake(argv, timeout=15):
+        calls.append(argv)
+        if argv[0] == "rauc":
+            return _Result(json.dumps({"compatible": "emonos-x86-64-vm", "booted": "A", "boot_primary": "A",
+                                       "slots": [{"rootfs.0": {"state": "booted"}}], "extra": 1}))
+        return _Result("active\n" if argv[-1] != "rauc.service" else "inactive\n", 0 if argv[-1] != "rauc.service" else 3)
+
+    monkeypatch.setattr(operations, "run_command", fake)
+    status = operations.registry.call("rauc.status")
+    assert status["booted"] == "A" and "extra" not in status
+    services = operations.registry.call("services.status")["services"]
+    assert services["docker.service"] == "active" and services["rauc.service"] == "inactive"
+    assert set(services) == set(operations.SERVICES)
+    # Every command is a literal argv list drawn from this fixed set.
+    assert all(argv[0] in ("rauc", "systemctl") for argv in calls)
+
+
+def test_rauc_failure_is_an_error_not_garbage(monkeypatch):
+    from emonos_supervisor import operations
+    monkeypatch.setattr(operations, "run_command", lambda argv, timeout=15: _Result("", 1))
+    with pytest.raises(RuntimeError):
+        operations.registry.call("rauc.status")
+
+
+def test_power_operations_are_delayed_and_write_kind(monkeypatch):
+    from emonos_supervisor import operations
+    ran = []
+    monkeypatch.setattr(operations, "POWER_DELAY_S", 0.05)
+    monkeypatch.setattr(operations, "run_command", lambda argv, timeout=15: ran.append(argv) or _Result())
+    assert operations.registry.get("system.reboot").kind == "write"
+    assert operations.registry.get("system.shutdown").kind == "write"
+    assert operations.registry.call("system.reboot")["action"] == "reboot"
+    assert not ran  # not before the response can be sent
+    import time
+    time.sleep(0.3)
+    assert ran == [["systemctl", "reboot"]]
