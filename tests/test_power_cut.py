@@ -17,6 +17,9 @@ from test_rauc import active_slot_hashes, target_file_hash, target_rauc_json
 from test_rollback import assert_preserved, wait_for_commit
 from common import app_check_command
 
+# Guest disk write limit used to hold the install inside the observation window.
+WRITE_LIMIT_BPS = 1024 * 1024
+
 
 def partition_hash(image: Path, index: int) -> str:
     table = json.loads(subprocess.check_output(["sfdisk", "--json", str(image)], text=True))["partitiontable"]
@@ -114,7 +117,7 @@ def test_interrupted_install_keeps_active_slot(command, target, target_name: str
     # Bound the write window for reliable observation without slowing factory
     # bootstrap. This is guest-device I/O throttling, not a host policy change.
     qemu.monitor_command("qom-set", {"path": "/objects/emonos-iolimit", "property": "limits",
-                                    "value": {"bps-write": 1024 * 1024}})
+                                    "value": {"bps-write": WRITE_LIMIT_BPS}})
     command.run_check("rauc install /mnt/data/t7-update.raucb >/mnt/data/t7-install.log 2>&1 &")
     # Keep output on serial so the cut follows observed progress, not a sleep.
     command.console.sendline(
@@ -125,7 +128,12 @@ def test_interrupted_install_keeps_active_slot(command, target, target_name: str
         "echo T7_ROOTFS_WRITE_PROGRESS; "
         "grep -E '^ [4-8][0-9]% Copying image to rootfs.1$' /mnt/data/t7-install.log | head -1"
     )
-    command.console.expect("T7_ROOTFS_WRITE_PROGRESS\\r?\\n", timeout=180)
+    # The guest write limit above is 1 MiB/s, so reaching the 40-89% window
+    # takes time proportional to the rootfs image. A fixed 180 s window
+    # started to flake as the Buildroot image grew; scale it with the payload.
+    payload_bytes = (payload / "rootfs.img").stat().st_size
+    progress_timeout = max(180, int(payload_bytes * 0.9 / WRITE_LIMIT_BPS) + 120)
+    command.console.expect("T7_ROOTFS_WRITE_PROGRESS\\r?\\n", timeout=progress_timeout)
     _, preceding, match, _ = command.console.expect(r"([4-8][0-9])% Copying image to rootfs\.1", timeout=30)
     progress = int(match.group(1))
     # RAUC buffered progress may be ahead of physical writes. Probe the
