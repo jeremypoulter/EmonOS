@@ -4,6 +4,9 @@ on:
   pull_request:
   push:
     branches: [main]
+  # Lets the same checks run if a merge queue is enabled later (waits for the
+  # OEM organisation, see ci/admin/README.md).
+  merge_group:
   workflow_dispatch:
 
 permissions:
@@ -168,3 +171,27 @@ jobs:
           check_name: EmonOS test results
           comment_mode: ${{ github.event.pull_request.head.repo.full_name == github.repository && 'always' || 'off' }}
           fail_on: nothing
+
+  # The single check that branch protection requires (ci/admin). It succeeds
+  # only when every job above succeeded, so renaming or adding jobs never
+  # means editing the ruleset. Skipped and cancelled jobs count as failures.
+  ci-result:
+    name: CI result
+    if: always()
+    needs:
+      - lint
+      - build-buildroot-x86-64-vm
+      - build-buildroot-rpi4
+      - build-debian-rpi4
+      - build-debian-x86-64-vm
+      - test-buildroot
+      - test-debian
+      - report
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Require every job to have succeeded
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          printf '%s\n' "$RESULTS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
+          printf '%s\n' "$RESULTS" | jq -e 'all(.[]; .result == "success")' > /dev/null
