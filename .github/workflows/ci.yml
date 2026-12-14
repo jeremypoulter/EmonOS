@@ -134,3 +134,32 @@ jobs:
       target: x86-64-vm
       mode: vm
       update_tests: true
+
+  # Publishes every suite's JUnit XML (host-side checks, the labgrid suite and
+  # the update, rollback and power-cut runs) as one PR comment and check run.
+  # Pull requests from forks get a read-only token, so they only see the
+  # job summary.
+  report:
+    name: Publish test results
+    needs: [test-buildroot, test-debian]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      checks: write
+      pull-requests: write
+      actions: read
+    steps:
+      - name: Download test results
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: test-results-*
+          path: reports
+
+      - name: Publish test results
+        uses: EnricoMi/publish-unit-test-result-action@da5b7be67623cd59bbbd1a0ce4f022050a55605f # v2.26.0
+        with:
+          files: reports/**/*junit.xml
+          check_name: EmonOS test results
+          comment_mode: ${{ github.event.pull_request.head.repo.full_name == github.repository && 'always' || 'off' }}
+          fail_on: nothing
