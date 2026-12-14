@@ -57,14 +57,22 @@ def test_wait_for_app_returns_the_timeline_when_the_app_starts():
 
 
 def test_wait_for_app_reports_a_lost_console_with_the_samples_so_far():
-    command = make_command([
-        "up=280 docker=active preload=active app=activating health=activating load=4",
-        TimeoutError("console went away"),
-    ])
+    sample = "up=280 docker=active preload=active app=activating health=activating load=4"
+    command = make_command([sample] + [TimeoutError("console went away")] * 3)
     started, timeline, reason = wait_for_app(command, budget=60.0, interval=0.0)
     assert not started
     assert reason.startswith("console lost")
-    assert timeline == ["up=280 docker=active preload=active app=activating health=activating load=4"]
+    assert timeline[0] == sample and len(timeline) == 4
+
+
+def test_wait_for_app_survives_one_slow_status_query():
+    command = make_command([
+        "up=20 docker=active preload=activating app=inactive health=activating load=2",
+        TimeoutError("slow serial exchange"),
+        "up=250 docker=active preload=active app=active health=active load=1",
+    ])
+    started, timeline, reason = wait_for_app(command, budget=60.0, interval=0.0)
+    assert started and reason == "started" and len(timeline) == 3
 
 
 def test_wait_for_app_gives_up_after_its_budget():

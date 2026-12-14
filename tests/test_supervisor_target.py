@@ -1,0 +1,29 @@
+"""On-target supervisor checks: the daemon runs on both bases and enforces its token."""
+
+import json
+
+
+def test_supervisor_api_on_target(command) -> None:
+    """Issue #14: the supervisor answers /v1/info with its token and refuses requests without it."""
+    assert command.poll_until_success(
+        "systemctl is-active --quiet emonos-supervisor.service", tries=60, timeout=30.0, sleepduration=1
+    )
+    sock = "/run/emonos/supervisor.sock"
+    token = command.run_check("cat /mnt/data/emonos/supervisor.token")[0].strip()
+    assert len(token) == 64
+    # Buildroot's busybox has no stat applet; ls -l shows the mode too.
+    mode = command.run_check("ls -l /mnt/data/emonos/supervisor.token")[0]
+    assert mode.startswith("-rw-------"), mode
+
+    base = f"curl -s -o /dev/null -w '%{{http_code}}' --unix-socket {sock} http://localhost"
+    assert command.run_check(f"{base}/v1/operations")[0] == "401"
+    assert command.run_check(f"{base}/v1/operations -H 'Authorization: Bearer nope'")[0] == "401"
+    assert command.run_check(f"{base}/v1/operations -H 'Authorization: Bearer {token}'")[0] == "200"
+
+    body = command.run_check(
+        f"curl -s --unix-socket {sock} -X POST http://localhost/v1/operations/info "
+        f"-H 'Authorization: Bearer {token}'"
+    )
+    info = json.loads("".join(body))["result"]
+    assert info["hostname"] == "emonos"
+    assert info["supervisor"]
