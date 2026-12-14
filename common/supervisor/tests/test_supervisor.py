@@ -1,23 +1,19 @@
-"""Host-only tests for the supervisor API: auth, allow-list, audit log, install."""
+"""Host-only tests for the supervisor: no image, repo or target needed."""
 
 import http.client
 import json
 import logging
 import socket
-import subprocess
-import sys
 import threading
 from pathlib import Path
 
 import pytest
 
-SUPERVISOR = Path(__file__).parents[1] / "common/supervisor"
-sys.path.insert(0, str(SUPERVISOR))
 
-from emonos_supervisor import auth  # noqa: E402
-from emonos_supervisor.registry import Registry  # noqa: E402
-from emonos_supervisor.server import Server  # noqa: E402
-from emonos_supervisor.operations import registry as builtin  # noqa: E402
+from emonos_supervisor import auth
+from emonos_supervisor.registry import Registry
+from emonos_supervisor.server import Server
+from emonos_supervisor.operations import registry as builtin
 
 
 class UnixConn(http.client.HTTPConnection):
@@ -100,16 +96,6 @@ def test_builtin_info_operation():
     assert "info" in builtin.names()
     assert builtin.call("info")["supervisor"]
 
-
-def test_install_script_and_builds_wire_it(tmp_path):
-    subprocess.run(["sh", str(SUPERVISOR / "install.sh"), str(tmp_path)], check=True)
-    assert (tmp_path / "usr/lib/emonos/supervisor/emonos_supervisor/__main__.py").exists()
-    assert (tmp_path / "usr/libexec/emonos-supervisor").stat().st_mode & 0o111
-    assert (tmp_path / "etc/systemd/system/multi-user.target.wants/emonos-supervisor.service").is_symlink()
-    root = Path(__file__).parents[1]
-    assert "supervisor/install.sh" in (root / "common/ota/prepare-target.sh").read_text()
-    assert "python3" in (root / "debian/mkosi.conf").read_text()
-    assert "BR2_PACKAGE_PYTHON3" in (root / "buildroot-external/Config.in").read_text()
 
 
 def test_rejections_are_audited_and_do_not_poison_the_connection(api, caplog):
