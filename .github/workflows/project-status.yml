@@ -1,0 +1,83 @@
+name: Project status
+
+# Keeps the "EmonOS" GitHub Project (user project #3) Status field in step with
+# the work, so the board does not need hand-editing:
+#   - a PR is opened, reopened or marked ready -> issues it references -> In Progress
+#   - an issue is assigned                      -> In Progress
+#   - the `blocked` label is added / removed    -> Blocked / In Progress
+# Done is left to the project's built-in "Item closed" workflow (enable it in
+# Project settings > Workflows); merging a PR does not mark an issue Done,
+# because slice PRs only reference their issue. A closing keyword does.
+#
+# Needs a repository secret PROJECT_TOKEN: a classic PAT with the `project`
+# scope (the default GITHUB_TOKEN cannot write user-owned projects).
+# pull_request_target is used only so the secret is available; nothing from the
+# PR is checked out or executed, and PR text reaches the script via env only.
+
+on:
+  pull_request_target:
+    types: [opened, reopened, ready_for_review]
+  issues:
+    types: [assigned, labeled, unlabeled]
+
+permissions: {}
+
+jobs:
+  status:
+    name: Set project status
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    if: >-
+      github.event_name == 'pull_request_target' && !endsWith(github.actor, '[bot]') ||
+      github.event_name == 'issues' && (github.event.action == 'assigned' ||
+      github.event.label.name == 'blocked')
+    env:
+      GH_TOKEN: ${{ secrets.PROJECT_TOKEN }}
+      PROJECT_OWNER: jeremypoulter
+      PROJECT_NUMBER: "3"
+      EVENT: ${{ github.event_name }}
+      ACTION: ${{ github.event.action }}
+      REPO: ${{ github.repository }}
+      PR_TITLE: ${{ github.event.pull_request.title }}
+      PR_BODY: ${{ github.event.pull_request.body }}
+      ISSUE_NUMBER: ${{ github.event.issue.number }}
+    steps:
+      - name: Update Status
+        run: |
+          set -euo pipefail
+          if [ -z "$GH_TOKEN" ]; then
+            echo "::warning::PROJECT_TOKEN secret is not set; skipping"
+            exit 0
+          fi
+          status="In Progress"
+          if [ "$EVENT" = issues ]; then
+            issues="$ISSUE_NUMBER"
+            if [ "$ACTION" = labeled ]; then status="Blocked"; fi
+          else
+            # "(#14)" in the title and closing/ref keywords in the body.
+            issues=$( { printf '%s\n' "$PR_TITLE" | grep -oE '#[0-9]+'
+                        printf '%s\n' "$PR_BODY" | grep -oiE '(close[sd]?|fix(e[sd])?|resolve[sd]?|refs?|for) +#[0-9]+' | grep -oE '[0-9]+$' | sed 's/^/#/'
+                      } | tr -d '#' | sort -un )
+          fi
+          [ -n "$issues" ] || { echo "no linked issues"; exit 0; }
+
+          data=$(gh api graphql -f owner="$PROJECT_OWNER" -F number="$PROJECT_NUMBER" -f query='
+            query($owner:String!,$number:Int!){ user(login:$owner){ projectV2(number:$number){
+              id field(name:"Status"){ ... on ProjectV2SingleSelectField { id options{ id name } } } } } }')
+          project=$(jq -r .data.user.projectV2.id <<<"$data")
+          field=$(jq -r .data.user.projectV2.field.id <<<"$data")
+          option=$(jq -r --arg s "$status" '.data.user.projectV2.field.options[]|select(.name==$s)|.id' <<<"$data")
+          [ -n "$option" ] || { echo "::error::Status option '$status' not found"; exit 1; }
+
+          for n in $issues; do
+            # Only touch real, open issues in this repo (PR numbers and typos are skipped).
+            state=$(gh api "repos/$REPO/issues/$n" --jq 'if .pull_request then "pr" else .state end' 2>/dev/null || echo missing)
+            [ "$state" = open ] || { echo "skip #$n ($state)"; continue; }
+            node=$(gh api "repos/$REPO/issues/$n" --jq .node_id)
+            item=$(gh api graphql -f project="$project" -f content="$node" -f query='
+              mutation($project:ID!,$content:ID!){ addProjectV2ItemById(input:{projectId:$project,contentId:$content}){ item{ id } } }' \
+              --jq .data.addProjectV2ItemById.item.id)
+            gh api graphql -f project="$project" -f item="$item" -f field="$field" -f option="$option" -f query='
+              mutation($project:ID!,$item:ID!,$field:ID!,$option:String!){ updateProjectV2ItemFieldValue(input:{projectId:$project,itemId:$item,fieldId:$field,value:{singleSelectOptionId:$option}}){ projectV2Item{ id } } }' >/dev/null
+            echo "#$n -> $status"
+          done
