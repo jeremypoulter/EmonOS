@@ -23,7 +23,12 @@ jobs:
           submodules: true
 
       - name: Install lint tools
-        run: sudo apt-get update && sudo apt-get install --yes shellcheck
+        run: |
+          # The runner image ships a Microsoft apt source that intermittently
+          # returns 403; nothing here needs it, and it fails `apt-get update`.
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list /etc/apt/sources.list.d/microsoft-prod.sources
+          sudo apt-get -o Acquire::Retries=5 update
+          sudo apt-get -o Acquire::Retries=5 install --yes shellcheck
 
       - name: Check GitHub workflows with actionlint
         uses: raven-actions/actionlint@b2c081142d48083ced1b35912160cab58b91b816 # v2.3.0
