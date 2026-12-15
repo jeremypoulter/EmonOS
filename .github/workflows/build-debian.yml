@@ -135,6 +135,16 @@ jobs:
           compression-level: 1
           retention-days: 3
 
+      - name: Upload package list
+        # Tiny and kept longer than the image, so the weekly OS scan (os-scan.yml)
+        # can reuse the latest main build instead of rebuilding.
+        if: always() && hashFiles(format('{0}/images/packages.txt', env.BUILD_DIR)) != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: packages-debian-${{ inputs.target }}
+          path: ${{ env.BUILD_DIR }}/images/packages.txt
+          retention-days: 30
+
       - name: Upload build evidence
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

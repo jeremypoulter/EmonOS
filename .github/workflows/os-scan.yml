@@ -4,7 +4,9 @@ name: OS package scan
 # is pinned (snapshot.debian.org, Docker packages), so new CVEs against an
 # unchanged image only show up by scanning on a schedule.
 #
-# Builds the Debian rpi4 image, turns its packages.txt into a CycloneDX SBOM
+# Uses the package list from the newest main CI build (artifact
+# packages-debian-rpi4, kept 30 days) and only builds the image itself when
+# there is none. It turns packages.txt into a CycloneDX SBOM
 # (ci/packages-to-sbom.py: mkosi deletes the dpkg database, so the image cannot
 # be scanned directly) and scans it with Trivy. Fixable HIGH and CRITICAL
 # findings fail the run, which is the notification; the SBOM and the report are
@@ -27,15 +29,42 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  find:
+    name: Find the latest main build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: read
+    outputs:
+      run_id: ${{ steps.find.outputs.run_id }}
+    steps:
+      - id: find
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          # Newest unexpired package list built on main; empty when there is none.
+          run_id=$(gh api "repos/$REPO/actions/artifacts?name=packages-debian-rpi4&per_page=100" \
+            --jq '[.artifacts[] | select(.expired == false and .workflow_run.head_branch == "main")] | sort_by(.created_at) | last | .workflow_run.id // empty')
+          echo "run_id=$run_id" >> "$GITHUB_OUTPUT"
+          if [ -n "$run_id" ]; then
+            echo "Reusing the package list from run $run_id" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "No recent main build artifact; building the image" >> "$GITHUB_STEP_SUMMARY"
+          fi
+
   build:
     name: Build debian rpi4
+    needs: find
+    if: needs.find.outputs.run_id == ''
     uses: ./.github/workflows/build-debian.yml
     with:
       target: rpi4
 
   scan:
     name: SBOM and CVE scan
-    needs: build
+    needs: [find, build]
+    if: ${{ !cancelled() && needs.find.result == 'success' && (needs.build.result == 'success' || needs.build.result == 'skipped') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -43,10 +72,20 @@ jobs:
         with:
           submodules: false
 
-      - name: Download the build output
+      - name: Download the package list from the latest main build
+        if: needs.find.outputs.run_id != ''
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: emonos-debian-rpi4
+          name: packages-debian-rpi4
+          path: image
+          run-id: ${{ needs.find.outputs.run_id }}
+          github-token: ${{ github.token }}
+
+      - name: Download the package list from this run's build
+        if: needs.find.outputs.run_id == ''
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: packages-debian-rpi4
           path: image
 
       - name: Build the SBOM
