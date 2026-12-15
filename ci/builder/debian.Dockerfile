@@ -6,7 +6,7 @@
 # Every tool here is a Debian package. Nothing is compiled except (on the
 # Pi) U-Boot, because EmonOS's boot-state layout needs a custom config.
 # Pin the base digest and DEBIAN_SNAPSHOT together for reproducible builds.
-FROM debian:trixie-slim
+FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
 
 ENV DEBIAN_FRONTEND=noninteractive LANG=C.UTF-8 TZ=UTC
 
