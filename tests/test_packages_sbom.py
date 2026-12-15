@@ -39,3 +39,15 @@ def test_rejects_malformed_line(tmp_path):
 def test_rejects_empty_list(tmp_path):
     result, _ = run(tmp_path, "\n")
     assert result.returncode != 0
+
+
+def test_skips_pi_records_and_deduplicates(tmp_path):
+    text = "bash=5.2\nbash=5.2\nlinux-image=1:6.18.65-1+rpt1\nraspi-firmware=1:1.2-1\n"
+    result, out = run(tmp_path, text)
+    assert result.returncode == 0, result.stderr
+    bom = json.loads(out.read_text())
+    refs = [c["bom-ref"] for c in bom["components"]]
+    assert len(refs) == len(set(refs))
+    names = {c["name"] for c in bom["components"]}
+    assert names == {"debian", "bash"}
+    assert bom["metadata"]["component"]["type"] == "application"

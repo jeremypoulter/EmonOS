@@ -13,6 +13,11 @@ import sys
 import urllib.parse
 
 
+# debian/build.sh appends these two from rpi-boot.lock (Raspberry Pi archive,
+# not Debian), so they must not get pkg:deb/debian identities.
+NOT_DEBIAN = {"linux-image", "raspi-firmware"}
+
+
 def parse(lines):
     """Yield (name, version) for each `name=version` line, skipping blanks."""
     for number, raw in enumerate(lines, 1):
@@ -38,7 +43,8 @@ def sbom(packages, arch, release):
         "name": "debian",
         "version": release,
     }]
-    for name, version in sorted(packages):
+    wanted = {(n, v) for n, v in packages if n not in NOT_DEBIAN}
+    for name, version in sorted(wanted):
         ref = purl(name, version, arch, release)
         components.append({
             "bom-ref": ref,
@@ -51,7 +57,7 @@ def sbom(packages, arch, release):
         "bomFormat": "CycloneDX",
         "specVersion": "1.5",
         "version": 1,
-        "metadata": {"component": {"bom-ref": "emonos", "type": "firmware", "name": "emonos-debian"}},
+        "metadata": {"component": {"bom-ref": "emonos", "type": "application", "name": "emonos-debian"}},
         "components": components,
     }
 

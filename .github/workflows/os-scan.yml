@@ -10,7 +10,7 @@ name: OS package scan
 # findings fail the run, which is the notification; the SBOM and the report are
 # kept as artifacts either way.
 #
-# Not covered yet: the Raspberry Pi kernel and firmware from debian/rpi-boot.lock,
+# Not covered yet: the Raspberry Pi kernel and firmware (left out of the SBOM),
 # the application images (the web image is scanned in the emoncms-docker fork),
 # and the Buildroot variant.
 
