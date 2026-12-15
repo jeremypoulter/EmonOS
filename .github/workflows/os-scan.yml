@@ -1,0 +1,82 @@
+name: OS package scan
+
+# Weekly SBOM and CVE scan of the Debian image (#74). The image's package list
+# is pinned (snapshot.debian.org, Docker packages), so new CVEs against an
+# unchanged image only show up by scanning on a schedule.
+#
+# Builds the Debian rpi4 image, turns its packages.txt into a CycloneDX SBOM
+# (ci/packages-to-sbom.py: mkosi deletes the dpkg database, so the image cannot
+# be scanned directly) and scans it with Trivy. Fixable HIGH and CRITICAL
+# findings fail the run, which is the notification; the SBOM and the report are
+# kept as artifacts either way.
+#
+# Not covered yet: the Raspberry Pi kernel and firmware from debian/rpi-boot.lock,
+# the application images (the web image is scanned in the emoncms-docker fork),
+# and the Buildroot variant.
+
+on:
+  schedule:
+    - cron: "47 5 * * 2"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: os-scan
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build debian rpi4
+    uses: ./.github/workflows/build-debian.yml
+    with:
+      target: rpi4
+
+  scan:
+    name: SBOM and CVE scan
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: false
+
+      - name: Download the build output
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: emonos-debian-rpi4
+          path: image
+
+      - name: Build the SBOM
+        run: ci/packages-to-sbom.py image/packages.txt sbom.cdx.json --arch arm64 --release 13
+
+      - name: Scan the SBOM with Trivy
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: sbom
+          scan-ref: sbom.cdx.json
+          format: table
+          output: trivy-report.txt
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+          exit-code: "1"
+
+      - name: Show the report
+        if: always()
+        run: |
+          if [ -f trivy-report.txt ]; then
+            { echo '```'; cat trivy-report.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Upload SBOM and report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: os-scan-${{ github.run_id }}
+          path: |
+            sbom.cdx.json
+            trivy-report.txt
+          if-no-files-found: warn
+          retention-days: 90
