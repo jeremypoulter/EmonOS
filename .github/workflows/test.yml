@@ -78,8 +78,10 @@ jobs:
 
       - name: Install test dependencies
         run: |
-          sudo apt-get update
-          sudo apt-get install --yes jq strace rauc
+          # The runner's Microsoft apt source intermittently returns 403.
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list /etc/apt/sources.list.d/microsoft-prod.sources
+          sudo apt-get -o Acquire::Retries=5 update
+          sudo apt-get -o Acquire::Retries=5 install --yes jq strace rauc
           python -m pip install --requirement tests/requirements.txt
           # The host-side checks run rauc from the build tree's host/bin. Use the
           # one shipped with the image when there is one (Buildroot), else the
@@ -94,7 +96,7 @@ jobs:
 
       - name: Install QEMU
         if: inputs.mode == 'vm'
-        run: sudo apt-get install --yes qemu-system-x86 ovmf
+        run: sudo apt-get -o Acquire::Retries=5 install --yes qemu-system-x86 ovmf
 
       - name: Test host-side helpers
         run: |

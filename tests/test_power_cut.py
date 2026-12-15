@@ -19,6 +19,12 @@ from common import app_check_command
 
 # Guest disk write limit used to hold the install inside the observation window.
 WRITE_LIMIT_BPS = 1024 * 1024
+# The install log lives on tmpfs. Polling a file on /mnt/data while rauc writes
+# 100+ MiB through the 1 MiB/s throttle can stall the guest: reading the log
+# updates its atime, which needs an ext4 journal handle, and a commit in
+# progress waits for the throttled data writeback (CI runs hung here with the
+# serial console silent after the progress marker).
+INSTALL_LOG = "/run/t7-install.log"
 
 
 def partition_hash(image: Path, index: int) -> str:
@@ -118,15 +124,15 @@ def test_interrupted_install_keeps_active_slot(command, target, target_name: str
     # bootstrap. This is guest-device I/O throttling, not a host policy change.
     qemu.monitor_command("qom-set", {"path": "/objects/emonos-iolimit", "property": "limits",
                                     "value": {"bps-write": WRITE_LIMIT_BPS}})
-    command.run_check("rauc install /mnt/data/t7-update.raucb >/mnt/data/t7-install.log 2>&1 &")
+    command.run_check(f"rauc install /mnt/data/t7-update.raucb >{INSTALL_LOG} 2>&1 &")
     # Keep output on serial so the cut follows observed progress, not a sleep.
     command.console.sendline(
-        "while ! grep -qE '^ [4-8][0-9]% Copying image to rootfs.1$' /mnt/data/t7-install.log; "
+        f"while ! grep -qE '^ [4-8][0-9]% Copying image to rootfs.1$' {INSTALL_LOG}; "
         "do sleep 1; done; "
         # Report the line that satisfied the wait. Re-reading the log tail here
         # raced with the install (a stalled guest had already reached 97-99%).
         "echo T7_ROOTFS_WRITE_PROGRESS; "
-        "grep -E '^ [4-8][0-9]% Copying image to rootfs.1$' /mnt/data/t7-install.log | head -1"
+        f"grep -E '^ [4-8][0-9]% Copying image to rootfs.1$' {INSTALL_LOG} | head -1"
     )
     # The guest write limit above is 1 MiB/s, so reaching the 40-89% window
     # takes time proportional to the rootfs image. A fixed 180 s window
@@ -134,7 +140,7 @@ def test_interrupted_install_keeps_active_slot(command, target, target_name: str
     payload_bytes = (payload / "rootfs.img").stat().st_size
     progress_timeout = max(180, int(payload_bytes * 0.9 / WRITE_LIMIT_BPS) + 120)
     command.console.expect("T7_ROOTFS_WRITE_PROGRESS\\r?\\n", timeout=progress_timeout)
-    _, preceding, match, _ = command.console.expect(r"([4-8][0-9])% Copying image to rootfs\.1", timeout=30)
+    _, preceding, match, _ = command.console.expect(r"([4-8][0-9])% Copying image to rootfs\.1", timeout=90)  # generous: a loaded runner can delay serial output
     progress = int(match.group(1))
     # RAUC buffered progress may be ahead of physical writes. Probe the
     # QEMU's disk backing itself (not guest page cache) for a changed yet
