@@ -16,6 +16,15 @@ OTA scripts and genimage recipes. The recipe started from ramcq's mkosi gist.
   `mkosi.conf`, as is `containerd.io`. To update them, take the new versions
   from a known-good build's `images/packages.txt`. Docker's
   repository keeps old versions, so a pin fails loudly if one is withdrawn.
+- **mkosi** is installed in the builder image from the same snapshot, so its
+  version moves only when `DEBIAN_SNAPSHOT` does (weekly bump PR,
+  `debian-snapshot-bump.yml`).
+- **Raspberry Pi kernel and firmware** are pinned by exact path and sha256 in
+  `rpi-boot.lock`, refreshed weekly by `rpi-boot-bump.yml`.
+- **Scheduled scan**: `os-scan.yml` builds the rpi4 image weekly, makes a
+  CycloneDX SBOM from its `packages.txt` (`ci/packages-to-sbom.py`) and scans it
+  with Trivy. Fixable HIGH/CRITICAL findings fail the run. It does not yet
+  cover the Pi kernel, the application images or the Buildroot variant.
 - A fully offline build needs a local mirror of these two sources. That is
   not done yet and is tracked by the dependency-management issues.
 

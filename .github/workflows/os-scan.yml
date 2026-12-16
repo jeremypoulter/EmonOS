@@ -1,0 +1,127 @@
+name: OS package scan
+
+# Weekly SBOM and CVE scan of the Debian image (#74). The image's package list
+# is pinned (snapshot.debian.org, Docker packages), so new CVEs against an
+# unchanged image only show up by scanning on a schedule.
+#
+# Uses the package list from the newest main CI build (artifact
+# packages-debian-rpi4, kept 30 days) and only builds the image itself when
+# there is none. It turns packages.txt into a CycloneDX SBOM
+# (ci/packages-to-sbom.py: mkosi deletes the dpkg database, so the image cannot
+# be scanned directly) and scans it with Trivy. Fixable HIGH and CRITICAL
+# findings fail the run, which is the notification; the SBOM and the report are
+# kept as artifacts either way.
+#
+# Not covered yet: the Raspberry Pi kernel and firmware (left out of the SBOM),
+# the application images (the web image is scanned in the emoncms-docker fork),
+# and the Buildroot variant.
+
+on:
+  schedule:
+    - cron: "47 5 * * 2"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: os-scan
+  cancel-in-progress: false
+
+jobs:
+  find:
+    name: Find the latest main build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: read
+    outputs:
+      run_id: ${{ steps.find.outputs.run_id }}
+    steps:
+      - id: find
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          # Newest unexpired package list built on main; empty when there is none.
+          # Only runs of this repository: a fork PR can use a branch named main.
+          repo_id=$(gh api "repos/$REPO" --jq .id)
+          run_id=$(gh api "repos/$REPO/actions/artifacts?name=packages-debian-rpi4&per_page=100" |
+            jq -r --arg id "$repo_id" '[.artifacts[] | select(.expired == false and .workflow_run.head_branch == "main" and (.workflow_run.head_repository_id | tostring) == $id)] | sort_by(.created_at) | last | .workflow_run.id // empty')
+          echo "run_id=$run_id" >> "$GITHUB_OUTPUT"
+          if [ -n "$run_id" ]; then
+            echo "Reusing the package list from run $run_id" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "No recent main build artifact; building the image" >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+  build:
+    name: Build debian rpi4
+    needs: find
+    if: needs.find.outputs.run_id == ''
+    uses: ./.github/workflows/build-debian.yml
+    with:
+      target: rpi4
+
+  scan:
+    name: SBOM and CVE scan
+    needs: [find, build]
+    permissions:
+      contents: read
+      # Needed to download the package list from another run.
+      actions: read
+    if: ${{ !cancelled() && needs.find.result == 'success' && (needs.build.result == 'success' || needs.build.result == 'skipped') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: false
+
+      - name: Download the package list from the latest main build
+        if: needs.find.outputs.run_id != ''
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: packages-debian-rpi4
+          path: image
+          run-id: ${{ needs.find.outputs.run_id }}
+          github-token: ${{ github.token }}
+
+      - name: Download the package list from this run's build
+        if: needs.find.outputs.run_id == ''
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: packages-debian-rpi4
+          path: image
+
+      - name: Build the SBOM
+        run: ci/packages-to-sbom.py image/packages.txt sbom.cdx.json --arch arm64 --release 13
+
+      - name: Scan the SBOM with Trivy
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: sbom
+          scan-ref: sbom.cdx.json
+          format: table
+          output: trivy-report.txt
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+          exit-code: "1"
+
+      - name: Show the report
+        if: always()
+        run: |
+          if [ -f trivy-report.txt ]; then
+            { echo '```'; cat trivy-report.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Upload SBOM and report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: os-scan-${{ github.run_id }}
+          path: |
+            sbom.cdx.json
+            trivy-report.txt
+          if-no-files-found: warn
+          retention-days: 90
