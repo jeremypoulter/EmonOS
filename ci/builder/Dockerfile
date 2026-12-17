@@ -5,7 +5,7 @@
 #
 # Update the base digest and UBUNTU_SNAPSHOT together, then review the diff of
 # the resulting image before merging.
-FROM ubuntu:24.04@sha256:534baea6a22c03a63003dbc8dbe78fe34bc0d7e595d9a9dc9834884ff530eb55
+FROM ubuntu:24.04@sha256:b70dd3c4c01054b2d52f59986b17a9b070612a0a8eee1bc8a8dde885bd120e18
 
 ENV DEBIAN_FRONTEND=noninteractive \
     LANG=C.UTF-8 \
