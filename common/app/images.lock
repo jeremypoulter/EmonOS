@@ -3,7 +3,7 @@
 # docker save/load does not retain source RepoDigests, so Compose uses local_tag.
 web.source=ghcr.io/jeremypoulter/emoncms@sha256:2686f3c0631ecc2e9951a69a6b601beb53547688c03f5013e388f57b786fd099
 web.local_tag=emonos-preload/web:20260924
-db.source=mariadb:11.8-noble@sha256:79d59758afc91b89b120b0a8904d637f5a3b3e1c4900f29b740d6d46c72fef68
+db.source=mariadb:12.3-noble@sha256:b34e1f2b9d369e43e98f3345357ad009bbbe05ccba97c83f1ee616b6f614d021
 db.local_tag=emonos-preload/db:20260924
 redis.source=redis:8.12-trixie@sha256:e490f9a6ba3361161b216cfd6f2fc4126c6e41d63b4c3611fb36dd3f14757030
 redis.local_tag=emonos-preload/redis:20260924
