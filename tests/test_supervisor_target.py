@@ -64,6 +64,12 @@ def test_supervisor_app_stack_on_target(command) -> None:
         )
         return json.loads("".join(out))
 
+    # A fresh VM may still be starting the stack: wait for it before asserting.
+    assert command.poll_until_success(
+        f"curl -s --unix-socket {sock} -X POST http://localhost/v1/operations/app.status "
+        f"-H 'Authorization: Bearer {token}' | jq -e '.result.healthy'",
+        tries=120, timeout=180.0, sleepduration=1,
+    )
     status = call("app.status")["result"]
     assert set(status["services"]) == {"web", "db", "redis", "mqtt"}
     assert status["healthy"], status
