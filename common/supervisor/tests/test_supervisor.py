@@ -226,3 +226,79 @@ def test_power_operations_are_delayed_and_write_kind(monkeypatch):
     import time
     time.sleep(0.3)
     assert ran == [["systemctl", "reboot"]]
+
+
+def test_app_status_parses_docker_ps(monkeypatch):
+    from emonos_supervisor import operations
+    out = ("web\trunning\tUp 3 minutes\n"
+           "db\trunning\tUp 3 minutes (healthy)\n"
+           "redis\trunning\tUp 3 minutes (healthy)\n"
+           "mqtt\texited\tExited (1) 5 seconds ago\n"
+           "other\trunning\tUp\n")
+    seen = []
+    monkeypatch.setattr(operations, "run_command", lambda argv, timeout=15: seen.append(argv) or _Result(out))
+    status = operations.registry.call("app.status")
+    assert status["services"]["db"] == {"state": "running", "health": "healthy"}
+    assert status["services"]["web"] == {"state": "running", "health": "none"}
+    assert status["services"]["mqtt"]["state"] == "exited"
+    assert "other" not in status["services"]
+    assert status["healthy"] is False
+    assert seen[0][:3] == ["docker", "ps", "-a"]
+
+
+def test_app_status_flags_unhealthy_and_missing(monkeypatch):
+    from emonos_supervisor import operations
+    out = "web\trunning\tUp 1 minute (unhealthy)\n"
+    monkeypatch.setattr(operations, "run_command", lambda argv, timeout=15: _Result(out))
+    status = operations.registry.call("app.status")
+    assert status["services"]["web"]["health"] == "unhealthy"
+    assert status["services"]["db"]["state"] == "missing"
+    assert status["healthy"] is False
+
+
+def test_app_restart_uses_fixed_argv_and_allow_list(monkeypatch):
+    from emonos_supervisor import operations
+    from emonos_supervisor.registry import InvalidParams
+    calls = []
+
+    def fake(argv, timeout=15):
+        calls.append(argv)
+        return _Result("abc123\n" if argv[:3] == ["docker", "ps", "-a"] else "abc123\n")
+
+    monkeypatch.setattr(operations, "run_command", fake)
+    assert operations.registry.get("app.restart").kind == "write"
+    assert operations.registry.call("app.restart", {"service": "db"}) == {"restarted": "db"}
+    assert calls[-1] == ["docker", "restart", "--time", "90", "abc123"]
+    operations.registry.call("app.restart", {"service": "web"})
+    assert calls[-1][:4] == ["docker", "restart", "--time", "10"]
+    for bad in ({}, {"service": "rauc"}, {"service": "web; reboot"}, {"service": ["web"]}):
+        with pytest.raises(InvalidParams):
+            operations.registry.call("app.restart", bad)
+    assert all(argv[0] == "docker" for argv in calls)
+
+
+def test_app_restart_needs_exactly_one_container(monkeypatch):
+    from emonos_supervisor import operations
+    monkeypatch.setattr(operations, "run_command", lambda argv, timeout=15: _Result(""))
+    with pytest.raises(RuntimeError):
+        operations.registry.call("app.restart", {"service": "web"})
+
+
+def test_invalid_params_are_a_400(tmp_path):
+    from emonos_supervisor.registry import InvalidParams
+
+    reg = Registry()
+
+    def strict(params):
+        raise InvalidParams("service must be one of web")
+
+    reg.register("strict", kind="write")(strict)
+    sock = str(tmp_path / "s.sock")
+    server = Server(sock, reg, "secret")
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        status, data = call(sock, "POST", "/v1/operations/strict", {})
+    finally:
+        server.shutdown()
+        server.server_close()
+    assert status == 400 and "service must be one of web" in data["error"]

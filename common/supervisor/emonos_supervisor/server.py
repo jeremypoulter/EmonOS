@@ -8,7 +8,7 @@ import time
 from http.server import BaseHTTPRequestHandler
 
 from . import API_VERSION, auth
-from .registry import UnknownOperation
+from .registry import InvalidParams, UnknownOperation
 
 audit = logging.getLogger("emonos.supervisor.audit")
 PREFIX = f"/{API_VERSION}/operations"
@@ -112,6 +112,8 @@ class _Handler(BaseHTTPRequestHandler):
             result = self.server.registry.call(name, params)
         except UnknownOperation:
             return self._reply(404, {"error": "unknown operation"}, name)
+        except InvalidParams as error:
+            return self._reply(400, {"error": f"invalid parameters: {error}"}, name)
         except Exception:  # never leak internals to the caller
             audit.exception("operation %s failed", name)
             return self._reply(500, {"error": "operation failed"}, name)
