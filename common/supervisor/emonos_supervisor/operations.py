@@ -161,3 +161,10 @@ def app_restart(params):
     if result.returncode != 0:
         raise RuntimeError(f"restart of {service} failed")
     return {"restarted": service}
+
+
+@registry.register("app.monitor")
+def app_monitor(_params):
+    """Services the health monitor has given up on, and its recent restarts."""
+    from . import monitor
+    return monitor.current.snapshot() if monitor.current else {"running": False}

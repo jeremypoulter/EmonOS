@@ -302,3 +302,78 @@ def test_invalid_params_are_a_400(tmp_path):
         server.shutdown()
         server.server_close()
     assert status == 400 and "service must be one of web" in data["error"]
+
+
+def _monitor(statuses, clock, **kw):
+    from emonos_supervisor.monitor import Monitor
+    restarts = []
+    state = {"services": statuses}
+    mon = Monitor(lambda _p: state, lambda p: restarts.append(p["service"]),
+                  start_grace=0, clock=lambda: clock[0], **kw)
+    return mon, restarts, state
+
+
+def _svc(**health):
+    return {n: {"state": "running", "health": health.get(n, "healthy")}
+            for n in ("web", "db", "redis", "mqtt")}
+
+
+def test_monitor_restarts_after_consecutive_bad_checks_then_gives_up():
+    clock = [1000.0]
+    mon, restarts, _ = _monitor(_svc(web="unhealthy"), clock, unhealthy_checks=2, max_restarts=2)
+    for _ in range(12):
+        clock[0] += 30
+        mon.check()
+    assert restarts == ["web", "web"]            # bounded, then stops
+    assert "web" in mon.snapshot()["flagged"]
+    assert mon.check() == []                     # flagged: no more restarts
+
+
+def test_monitor_ignores_transient_and_starting_and_recovers():
+    clock = [1000.0]
+    mon, restarts, state = _monitor(_svc(web="unhealthy"), clock, unhealthy_checks=3)
+    mon.check(); mon.check()
+    state["services"] = _svc(web="starting")
+    mon.check(); mon.check(); mon.check()
+    assert restarts == []
+    state["services"] = _svc(web="unhealthy")
+    mon.check(); mon.check(); mon.check()
+    assert restarts == ["web"]
+
+
+def test_monitor_flag_clears_on_recovery_and_window_expires():
+    clock = [1000.0]
+    mon, restarts, state = _monitor(_svc(db="unhealthy"), clock, unhealthy_checks=1,
+                                    max_restarts=1, window=100)
+    mon.check(); mon.check()
+    assert restarts == ["db"] and "db" in mon.snapshot()["flagged"]
+    state["services"] = _svc()
+    mon.check()
+    assert mon.snapshot()["flagged"] == {}
+    clock[0] += 200
+    state["services"] = _svc(db="unhealthy")
+    mon.check()
+    assert restarts == ["db", "db"]
+
+
+def test_monitor_survives_status_and_restart_errors():
+    from emonos_supervisor.monitor import Monitor
+    def boom(_p):
+        raise RuntimeError("docker ps failed")
+    assert Monitor(boom, boom).check() == []
+    mon = Monitor(lambda _p: {"services": _svc(web="unhealthy")}, boom,
+                  start_grace=0, unhealthy_checks=1)
+    assert mon.check() == []
+
+
+def test_monitor_waits_out_the_start_grace():
+    from emonos_supervisor.monitor import Monitor
+    clock = [0.0]
+    restarts = []
+    mon = Monitor(lambda _p: {"services": _svc(web="unhealthy")}, lambda p: restarts.append(p),
+                  unhealthy_checks=1, start_grace=300, clock=lambda: clock[0])
+    mon.check()
+    assert restarts == []
+    clock[0] = 301
+    mon.check()
+    assert len(restarts) == 1
