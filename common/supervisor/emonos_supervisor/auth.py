@@ -3,6 +3,8 @@
 import hmac
 import os
 import secrets
+import socket
+import struct
 
 
 def load_or_create_token(path):
@@ -28,3 +30,13 @@ def check(expected, header):
     if not header or not header.startswith("Bearer "):
         return False
     return hmac.compare_digest(header[7:].strip().encode(), expected.encode())
+
+
+def peer_uid(sock):
+    """Kernel-reported uid of the process at the other end of a Unix socket (SO_PEERCRED).
+
+    The caller cannot forge this, so no secret has to be placed in a container. A container
+    process keeps its own uid on the host unless user namespaces remap it.
+    """
+    creds = sock.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize("3i"))
+    return struct.unpack("3i", creds)[1]
