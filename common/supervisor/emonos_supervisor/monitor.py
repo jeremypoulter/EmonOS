@@ -38,8 +38,9 @@ class Monitor:
             LOG.warning("app status unavailable: %s", exc)
             return []
         restarted = []
+        restart_attempted = False
         for name, info in services.items():
-            if restarted:
+            if restart_attempted:
                 # An earlier restart can take up to 120 s: read this service's state again.
                 try:
                     info = self._status({})["services"][name]
@@ -48,6 +49,7 @@ class Monitor:
                     continue
             if self._decide(name, info):
                 # The restart runs outside the lock so app.monitor never waits on docker.
+                restart_attempted = True  # a failed restart can also take a long time
                 try:
                     self._restart({"service": name})
                     restarted.append(name)
@@ -67,11 +69,16 @@ class Monitor:
                 if self._flagged.pop(name, None):
                     LOG.info("%s recovered", name)
                 return False
-            # Only a running container that Docker reports unhealthy is acted on. A stopped
-            # or exited one is left to Docker's own restart policy, so a deliberate stop
-            # stays stopped; "starting" is neither good nor bad (and keeps any flag).
-            if not (running and info["health"] == "unhealthy") or now - self._started < self.start_grace:
-                self._bad[name] = 0
+            if now - self._started < self.start_grace or (running and info["health"] != "unhealthy"):
+                self._bad[name] = 0  # in grace, or "starting": neither good nor bad, keeps any flag
+                return False
+            if not running:
+                # Never restart a stopped container: that could undo a deliberate stop, and
+                # Docker's restart policy already covers crashes. Flag it for attention instead.
+                self._bad[name] = self._bad.get(name, 0) + 1
+                if self._bad[name] >= self.unhealthy_checks and name not in self._flagged:
+                    self._flagged[name] = f"not running ({info['state']}); not restarted automatically"
+                    LOG.error("%s %s", name, self._flagged[name])
                 return False
             self._bad[name] = self._bad.get(name, 0) + 1
             if self._bad[name] < self.unhealthy_checks or name in self._flagged:

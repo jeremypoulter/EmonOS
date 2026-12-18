@@ -389,6 +389,8 @@ def test_monitor_leaves_stopped_containers_to_docker():
         clock[0] += 30
         mon.check()
     assert restarts == []                        # a deliberate stop stays stopped
+    assert set(mon.snapshot()["flagged"]) == {"web", "db", "redis", "mqtt"}   # but is flagged
+    assert mon.snapshot()["restarts_in_window"] == {}
 
 
 def test_monitor_keeps_flag_while_service_is_only_starting():
@@ -440,3 +442,31 @@ def test_monitor_does_not_restart_a_service_stopped_during_a_restart():
     mon = Monitor(lambda _p: state, restart, start_grace=0, unhealthy_checks=1)
     mon.check()
     assert restarts == ["web"]
+
+
+def test_monitor_rereads_state_after_a_failed_restart_too():
+    from emonos_supervisor.monitor import Monitor
+    state = {"services": _svc(web="unhealthy", db="unhealthy")}
+    restarts = []
+    def restart(p):
+        restarts.append(p["service"])
+        state["services"] = _svc()               # db recovered while web's restart ran...
+        raise RuntimeError("restart of web failed")   # ...and web's restart then failed
+    mon = Monitor(lambda _p: state, restart, start_grace=0, unhealthy_checks=1)
+    assert mon.check() == []
+    assert restarts == ["web"]                   # db was not restarted from a stale snapshot
+
+
+def test_monitor_flags_a_failed_service_that_is_not_running_but_does_not_restart_it():
+    clock = [1000.0]
+    down = _svc()
+    down["db"] = {"state": "exited", "health": "none"}
+    mon, restarts, state = _monitor(down, clock, unhealthy_checks=3)
+    for _ in range(2):
+        mon.check()
+    assert mon.snapshot()["flagged"] == {}
+    mon.check()
+    assert list(mon.snapshot()["flagged"]) == ["db"] and restarts == []
+    state["services"] = _svc()
+    mon.check()
+    assert mon.snapshot()["flagged"] == {}
