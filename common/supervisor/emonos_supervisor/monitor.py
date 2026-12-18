@@ -39,6 +39,13 @@ class Monitor:
             return []
         restarted = []
         for name, info in services.items():
+            if restarted:
+                # An earlier restart can take up to 120 s: read this service's state again.
+                try:
+                    info = self._status({})["services"][name]
+                except Exception as exc:
+                    LOG.warning("app status unavailable: %s", exc)
+                    continue
             if self._decide(name, info):
                 # The restart runs outside the lock so app.monitor never waits on docker.
                 try:

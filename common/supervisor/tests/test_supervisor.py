@@ -275,6 +275,8 @@ def test_app_restart_uses_fixed_argv_and_allow_list(monkeypatch):
         with pytest.raises(InvalidParams):
             operations.registry.call("app.restart", bad)
     assert all(argv[0] == "docker" for argv in calls)
+    lookup = next(a for a in calls if a[:2] == ["docker", "ps"])
+    assert "-a" not in lookup and "status=running" in lookup   # never starts a stopped container
 
 
 def test_app_restart_needs_exactly_one_container(monkeypatch):
@@ -414,3 +416,27 @@ def test_monitor_restart_does_not_hold_the_lock_and_stamps_each_attempt():
     assert mon.check() == ["web", "db"]
     assert seen[1]["restarts_in_window"] == {"web": 1, "db": 1}
     assert mon._restarts["web"] == [1000.0] and mon._restarts["db"] == [1050.0]  # own timestamps
+
+
+def test_monitor_rereads_state_after_a_slow_restart():
+    from emonos_supervisor.monitor import Monitor
+    state = {"services": _svc(web="unhealthy", db="unhealthy")}
+    restarts = []
+    def restart(p):
+        restarts.append(p["service"])
+        state["services"] = _svc()               # db recovered while web was restarting
+    mon = Monitor(lambda _p: state, restart, start_grace=0, unhealthy_checks=1)
+    assert mon.check() == ["web"] and restarts == ["web"]
+
+
+def test_monitor_does_not_restart_a_service_stopped_during_a_restart():
+    from emonos_supervisor.monitor import Monitor
+    state = {"services": _svc(web="unhealthy", db="unhealthy")}
+    restarts = []
+    def restart(p):
+        restarts.append(p["service"])
+        state["services"] = _svc(web="healthy")
+        state["services"]["db"] = {"state": "exited", "health": "none"}
+    mon = Monitor(lambda _p: state, restart, start_grace=0, unhealthy_checks=1)
+    mon.check()
+    assert restarts == ["web"]
