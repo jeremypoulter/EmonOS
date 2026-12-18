@@ -3,11 +3,12 @@ choose an operation, never a command line."""
 
 import json
 import platform
+import re
 import subprocess
 import threading
 
 from . import __version__
-from .registry import Registry
+from .registry import InvalidParams, Registry
 
 registry = Registry()
 
@@ -110,3 +111,53 @@ def system_reboot(_params):
 def system_shutdown(_params):
     """Power the host off after a short delay."""
     return _power("poweroff")
+
+
+# The application stack's compose project and the services callers may name.
+APP_PROJECT = "emonos"
+APP_SERVICES = ("web", "db", "redis", "mqtt")
+_COMPOSE_FILTERS = (
+    "--filter", f"label=com.docker.compose.project={APP_PROJECT}",
+)
+_HEALTH = re.compile(r"\((healthy|unhealthy|health: starting)\)")
+
+
+@registry.register("app.status")
+def app_status(_params):
+    """State and health of each application container."""
+    result = run_command(["docker", "ps", "-a", *_COMPOSE_FILTERS, "--format",
+                          '{{.Label "com.docker.compose.service"}}\t{{.State}}\t{{.Status}}'])
+    if result.returncode != 0:
+        raise RuntimeError("docker ps failed")
+    found = {}
+    for line in result.stdout.splitlines():
+        service, _, rest = line.partition("\t")
+        state, _, status = rest.partition("\t")
+        if service not in APP_SERVICES:
+            continue
+        match = _HEALTH.search(status)
+        found[service] = {"state": state,
+                          "health": ("starting" if match and "starting" in match.group(1)
+                                     else match.group(1)) if match else "none"}
+    services = {name: found.get(name, {"state": "missing", "health": "none"}) for name in APP_SERVICES}
+    healthy = all(s["state"] == "running" and s["health"] in ("healthy", "none") for s in services.values())
+    return {"healthy": healthy, "services": services}
+
+
+@registry.register("app.restart", kind="write")
+def app_restart(params):
+    """Restart one application container. Data on the data partition is not touched."""
+    service = params.get("service")
+    if service not in APP_SERVICES:
+        raise InvalidParams(f"service must be one of {', '.join(APP_SERVICES)}")
+    found = run_command(["docker", "ps", "-a", "-q", *_COMPOSE_FILTERS,
+                         "--filter", f"label=com.docker.compose.service={service}"])
+    ids = found.stdout.split()
+    if found.returncode != 0 or len(ids) != 1:
+        raise RuntimeError(f"{service} container not found")
+    # A bounded stop time: the database gets longer to flush than the others.
+    grace = "90" if service == "db" else "10"
+    result = run_command(["docker", "restart", "--time", grace, ids[0]], timeout=120)
+    if result.returncode != 0:
+        raise RuntimeError(f"restart of {service} failed")
+    return {"restarted": service}

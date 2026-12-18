@@ -14,6 +14,10 @@ class UnknownOperation(KeyError):
     pass
 
 
+class InvalidParams(ValueError):
+    """The caller's parameters are not acceptable; reported as HTTP 400."""
+
+
 @dataclass(frozen=True)
 class Operation:
     name: str
