@@ -37,36 +37,49 @@ class Monitor:
         except Exception as exc:  # docker itself is down: nothing to act on
             LOG.warning("app status unavailable: %s", exc)
             return []
-        now = self._clock()
         restarted = []
-        with self._lock:
-            self._last_ok = now
-            for name, info in services.items():
-                bad = info["state"] != "running" or info["health"] == "unhealthy"
-                if not bad or now - self._started < self.start_grace:
-                    if not bad:
-                        self._bad[name] = 0
-                        if self._flagged.pop(name, None):
-                            LOG.info("%s recovered", name)
-                    continue
-                self._bad[name] = self._bad.get(name, 0) + 1
-                if self._bad[name] < self.unhealthy_checks or name in self._flagged:
-                    continue
-                recent = [t for t in self._restarts.get(name, []) if now - t < self.window]
-                self._restarts[name] = recent
-                if len(recent) >= self.max_restarts:
-                    self._flagged[name] = f"still unhealthy after {len(recent)} restarts"
-                    LOG.error("%s %s; giving up, needs attention", name, self._flagged[name])
-                    continue
-                LOG.warning("%s unhealthy for %d checks; restarting", name, self._bad[name])
+        for name, info in services.items():
+            if self._decide(name, info):
+                # The restart runs outside the lock so app.monitor never waits on docker.
                 try:
                     self._restart({"service": name})
                     restarted.append(name)
                 except Exception as exc:
                     LOG.error("restart of %s failed: %s", name, exc)
-                recent.append(now)
-                self._bad[name] = 0
+        with self._lock:
+            self._last_ok = self._clock()
         return restarted
+
+    def _decide(self, name, info):
+        """Update counters for one service; True if it should be restarted now."""
+        with self._lock:
+            now = self._clock()
+            running = info["state"] == "running"
+            if running and info["health"] in ("healthy", "none"):
+                self._bad[name] = 0
+                if self._flagged.pop(name, None):
+                    LOG.info("%s recovered", name)
+                return False
+            # Only a running container that Docker reports unhealthy is acted on. A stopped
+            # or exited one is left to Docker's own restart policy, so a deliberate stop
+            # stays stopped; "starting" is neither good nor bad (and keeps any flag).
+            if not (running and info["health"] == "unhealthy") or now - self._started < self.start_grace:
+                self._bad[name] = 0
+                return False
+            self._bad[name] = self._bad.get(name, 0) + 1
+            if self._bad[name] < self.unhealthy_checks or name in self._flagged:
+                return False
+            recent = [t for t in self._restarts.get(name, []) if now - t < self.window]
+            if len(recent) >= self.max_restarts:
+                self._restarts[name] = recent
+                self._flagged[name] = f"still unhealthy after {len(recent)} restarts"
+                LOG.error("%s %s; giving up, needs attention", name, self._flagged[name])
+                return False
+            recent.append(now)  # reserve the attempt before the (slow) restart runs
+            self._restarts[name] = recent
+            self._bad[name] = 0
+            LOG.warning("%s unhealthy for %d checks; restarting", name, self.unhealthy_checks)
+            return True
 
     def snapshot(self):
         with self._lock:

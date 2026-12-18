@@ -377,3 +377,40 @@ def test_monitor_waits_out_the_start_grace():
     clock[0] = 301
     mon.check()
     assert len(restarts) == 1
+
+
+def test_monitor_leaves_stopped_containers_to_docker():
+    clock = [1000.0]
+    stopped = {n: {"state": "exited", "health": "none"} for n in ("web", "db", "redis", "mqtt")}
+    mon, restarts, _ = _monitor(stopped, clock, unhealthy_checks=1)
+    for _ in range(5):
+        clock[0] += 30
+        mon.check()
+    assert restarts == []                        # a deliberate stop stays stopped
+
+
+def test_monitor_keeps_flag_while_service_is_only_starting():
+    clock = [1000.0]
+    mon, _, state = _monitor(_svc(web="unhealthy"), clock, unhealthy_checks=1, max_restarts=1)
+    mon.check(); mon.check()
+    assert "web" in mon.snapshot()["flagged"]
+    state["services"] = _svc(web="starting")
+    mon.check()
+    assert "web" in mon.snapshot()["flagged"]    # not cleared until healthy
+    state["services"] = _svc()
+    mon.check()
+    assert mon.snapshot()["flagged"] == {}
+
+
+def test_monitor_restart_does_not_hold_the_lock_and_stamps_each_attempt():
+    from emonos_supervisor.monitor import Monitor
+    clock = [1000.0]
+    seen = []
+    def restart(p):
+        seen.append(mon.snapshot())              # would deadlock if the lock were held
+        clock[0] += 50                           # a slow restart
+    mon = Monitor(lambda _p: {"services": _svc(web="unhealthy", db="unhealthy")}, restart,
+                  start_grace=0, unhealthy_checks=1, clock=lambda: clock[0])
+    assert mon.check() == ["web", "db"]
+    assert seen[1]["restarts_in_window"] == {"web": 1, "db": 1}
+    assert mon._restarts["web"] == [1000.0] and mon._restarts["db"] == [1050.0]  # own timestamps
