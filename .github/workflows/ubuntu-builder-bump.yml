@@ -64,7 +64,10 @@ jobs:
             exit 0
           fi
           stamp=$(sed -n 's/^ARG UBUNTU_SNAPSHOT=//p' ci/builder/Dockerfile)
-          branch="deps/ubuntu-builder-$stamp"
+          # Key the branch on the base digest so a weekly re-run for the same
+          # upstream digest finds the existing branch/PR instead of opening another.
+          digest=$(sed -n 's/^FROM ubuntu:[^@]*@sha256:\([a-f0-9]\{12\}\).*/\1/p' ci/builder/Dockerfile)
+          branch="deps/ubuntu-builder-$digest"
           title="ci: move the builder base digest and apt snapshot to $stamp"
           if [ -n "$(gh pr list --head "$branch" --state all --json number --jq '.[].number')" ]; then
             echo "A PR for $branch already exists; nothing to do."
