@@ -10,6 +10,9 @@ rootfs inside the run.
 - apt uses the dated Ubuntu snapshot in `UBUNTU_SNAPSHOT`, so package versions
   stay fixed between rebuilds.
 - Change the digest and snapshot date together, then review the image diff.
+  `.github/workflows/ubuntu-builder-bump.yml` does this weekly and opens one
+  PR (`ci/update-ubuntu-builder.py`); Renovate's digest updates for this image
+  are disabled for that reason.
 
 ## Running a build
 

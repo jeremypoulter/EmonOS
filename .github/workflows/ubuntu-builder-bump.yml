@@ -1,0 +1,86 @@
+name: Ubuntu builder bump
+
+# The Buildroot builder (ci/builder/Dockerfile) pins its Ubuntu base image by
+# digest and apt to a dated snapshot (UBUNTU_SNAPSHOT). They have to move
+# together, or apt fails with held broken packages because the newer base image
+# has updates the old snapshot lacks. Renovate's digest updates for this image
+# are disabled (renovate.json); this weekly job moves both and opens one PR. The
+# PR runs the normal CI; merge it only when the builds and tests are green.
+
+on:
+  schedule:
+    - cron: "41 4 * * 1"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: ubuntu-builder-bump
+  cancel-in-progress: false
+
+jobs:
+  bump:
+    name: Open Ubuntu builder bump PR
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Preflight - GitHub App credentials
+        env:
+          RENOVATE_APP_ID: ${{ vars.RENOVATE_APP_ID }}
+          RENOVATE_APP_PRIVATE_KEY: ${{ secrets.RENOVATE_APP_PRIVATE_KEY }}
+        run: |
+          if [ -z "$RENOVATE_APP_ID" ] || [ -z "$RENOVATE_APP_PRIVATE_KEY" ]; then
+            echo "::error::Set the RENOVATE_APP_ID variable and RENOVATE_APP_PRIVATE_KEY secret (the Renovate GitHub App)."
+            exit 1
+          fi
+
+      - name: Create GitHub App token
+        id: app-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          app-id: ${{ vars.RENOVATE_APP_ID }}
+          private-key: ${{ secrets.RENOVATE_APP_PRIVATE_KEY }}
+          # Least privilege: this job only pushes a branch and opens a PR.
+          permission-contents: write
+          permission-pull-requests: write
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          submodules: false
+          token: ${{ steps.app-token.outputs.token }}
+
+      - name: Move the base digest and snapshot pin
+        run: |
+          tag=$(sed -n 's/^FROM ubuntu:\([^@]*\)@.*/\1/p' ci/builder/Dockerfile)
+          digest=$(docker buildx imagetools inspect "ubuntu:$tag" --format '{{.Manifest.Digest}}')
+          python3 -I ci/update-ubuntu-builder.py --digest "$digest"
+
+      - name: Open the bump PR
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+        run: |
+          if git diff --quiet -- ci/builder/Dockerfile; then
+            echo "The snapshot pin is already current."
+            exit 0
+          fi
+          stamp=$(sed -n 's/^ARG UBUNTU_SNAPSHOT=//p' ci/builder/Dockerfile)
+          branch="deps/ubuntu-builder-$stamp"
+          title="ci: move the builder base digest and apt snapshot to $stamp"
+          if [ -n "$(gh pr list --head "$branch" --state all --json number --jq '.[].number')" ]; then
+            echo "A PR for $branch already exists; nothing to do."
+            exit 0
+          fi
+          # No PR yet. Reuse the branch if an earlier run pushed it and then
+          # failed before creating the PR.
+          if ! git ls-remote --exit-code --heads origin "$branch" >/dev/null; then
+            git config user.name "EmonOS Renovate"
+            git config user.email "renovate@users.noreply.github.com"
+            git checkout -b "$branch"
+            git add ci/builder/Dockerfile
+            git commit -m "$title"
+            git push origin "$branch"
+          fi
+          gh pr create --base "${GITHUB_REF_NAME}" --head "$branch" \
+            --title "$title" \
+            --label area:deps \
+            --body "Automated move of the Ubuntu base image digest and \`UBUNTU_SNAPSHOT\` in ci/builder/Dockerfile, together. Merge only when the Buildroot builds and tests are green."
