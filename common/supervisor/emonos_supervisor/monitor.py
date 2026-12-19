@@ -24,7 +24,9 @@ class Monitor:
         self.max_restarts, self.window, self.start_grace = max_restarts, window, start_grace
         self._clock = clock
         self._started = clock()
-        self._bad = {}        # service -> consecutive unhealthy checks
+        self._bad = {}        # service -> consecutive running-but-unhealthy checks
+        self._down = {}       # service -> consecutive not-running checks (separate streak)
+        self._flag_is_down = {}  # service -> True if its flag is a "not running" one
         self._restarts = {}   # service -> monotonic times of recent restarts
         self._flagged = {}    # service -> reason, until it recovers
         self._lock = threading.Lock()
@@ -64,6 +66,14 @@ class Monitor:
         with self._lock:
             now = self._clock()
             running = info["state"] == "running"
+            if running:
+                self._down[name] = 0
+                if self._flag_is_down.pop(name, False):
+                    # Running again: a "not running" flag no longer describes it, and must
+                    # not block restarts if it now turns out to be unhealthy.
+                    self._flagged.pop(name, None)
+            else:
+                self._bad[name] = 0
             if running and info["health"] in ("healthy", "none"):
                 self._bad[name] = 0
                 if self._flagged.pop(name, None):
@@ -71,13 +81,15 @@ class Monitor:
                 return False
             if now - self._started < self.start_grace or (running and info["health"] != "unhealthy"):
                 self._bad[name] = 0  # in grace, or "starting": neither good nor bad, keeps any flag
+                self._down[name] = 0
                 return False
             if not running:
                 # Never restart a stopped container: that could undo a deliberate stop, and
                 # Docker's restart policy already covers crashes. Flag it for attention instead.
-                self._bad[name] = self._bad.get(name, 0) + 1
-                if self._bad[name] >= self.unhealthy_checks and name not in self._flagged:
+                self._down[name] = self._down.get(name, 0) + 1
+                if self._down[name] >= self.unhealthy_checks and name not in self._flagged:
                     self._flagged[name] = f"not running ({info['state']}); not restarted automatically"
+                    self._flag_is_down[name] = True
                     LOG.error("%s %s", name, self._flagged[name])
                 return False
             self._bad[name] = self._bad.get(name, 0) + 1
@@ -87,6 +99,7 @@ class Monitor:
             if len(recent) >= self.max_restarts:
                 self._restarts[name] = recent
                 self._flagged[name] = f"still unhealthy after {len(recent)} restarts"
+                self._flag_is_down[name] = False
                 LOG.error("%s %s; giving up, needs attention", name, self._flagged[name])
                 return False
             recent.append(now)  # reserve the attempt before the (slow) restart runs

@@ -517,3 +517,29 @@ def test_unlisted_peer_uid_is_unauthorised(tmp_path):
 
 def test_no_peer_uids_means_token_only(api):
     assert call(api, "POST", "/v1/operations/boom", {}, token=None)[0] == 401
+
+
+def test_monitor_down_and_unhealthy_streaks_are_separate():
+    clock = [1000.0]
+    mon, restarts, state = _monitor(_svc(), clock, unhealthy_checks=3)
+    down = _svc(); down["web"] = {"state": "exited", "health": "none"}
+    bad = _svc(web="unhealthy")
+    for observed in (down, down, bad):           # 2 down then 1 unhealthy: no streak reached 3
+        state["services"] = observed
+        mon.check()
+    assert restarts == [] and mon.snapshot()["flagged"] == {}
+    for observed in (bad, bad, down):            # unhealthy x2 then 1 down: nothing flagged yet
+        state["services"] = observed
+        mon.check()
+    assert mon.snapshot()["flagged"] == {}
+
+
+def test_monitor_not_running_flag_does_not_block_a_later_unhealthy_restart():
+    clock = [1000.0]
+    down = _svc(); down["db"] = {"state": "exited", "health": "none"}
+    mon, restarts, state = _monitor(down, clock, unhealthy_checks=2)
+    mon.check(); mon.check()
+    assert "db" in mon.snapshot()["flagged"]
+    state["services"] = _svc(db="unhealthy")     # started again, but unhealthy
+    mon.check(); mon.check()
+    assert restarts == ["db"] and "db" not in mon.snapshot()["flagged"]
