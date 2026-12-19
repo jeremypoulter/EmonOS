@@ -60,6 +60,14 @@
       "enabled": false
     },
     {
+      "description": "The builder's Ubuntu base digest must move with UBUNTU_SNAPSHOT; .github/workflows/ubuntu-builder-bump.yml moves both",
+      "matchManagers": ["dockerfile"],
+      "matchPackageNames": ["ubuntu"],
+      "matchUpdateTypes": ["digest", "pinDigest"],
+      "matchFileNames": ["ci/builder/Dockerfile"],
+      "enabled": false
+    },
+    {
       "description": "Builder images and test tooling: one PR per dependency",
       "matchManagers": ["dockerfile", "pip_requirements"],
       "labels": ["area:deps", "area:ci"]
