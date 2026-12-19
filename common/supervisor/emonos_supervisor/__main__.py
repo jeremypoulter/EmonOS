@@ -1,8 +1,9 @@
 import argparse
 import logging
+import threading
 
-from . import auth
-from .operations import registry
+from . import auth, monitor
+from .operations import app_restart, app_status, registry
 from .server import Server
 
 
@@ -19,9 +20,13 @@ def main(argv=None):
     server = Server(args.socket, registry, token, peer_uids=peer_uids,
                     socket_gid=peer_uids[0] if peer_uids else None)
     logging.getLogger("emonos.supervisor").info("listening on %s", args.socket)
+    stop = threading.Event()
+    monitor.current = monitor.Monitor(app_status, app_restart)
+    threading.Thread(target=monitor.current.run, args=(stop,), daemon=True).start()
     try:
         server.serve_forever()
     finally:
+        stop.set()
         server.server_close()
 
 
