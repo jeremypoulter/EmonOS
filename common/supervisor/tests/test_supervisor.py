@@ -470,3 +470,50 @@ def test_monitor_flags_a_failed_service_that_is_not_running_but_does_not_restart
     state["services"] = _svc()
     mon.check()
     assert mon.snapshot()["flagged"] == {}
+def _peer_server(tmp_path, uids):
+    import os
+    reg = Registry()
+    reg.register("look")(lambda p: {"ok": True})
+    reg.register("change", kind="write")(lambda p: {"changed": True})
+    server = Server(str(tmp_path / "p.sock"), reg, "secret", peer_uids=uids)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return server, os.getuid()
+
+
+def test_listed_peer_uid_may_read_without_a_token(tmp_path, caplog):
+    import os
+    server, me = _peer_server(tmp_path, [os.getuid()])
+    try:
+        with caplog.at_level(logging.INFO, logger="emonos.supervisor.audit"):
+            assert call(server.server_address, "GET", "/v1/operations", token=None)[0] == 200
+            status, body = call(server.server_address, "POST", "/v1/operations/look", {}, token=None)
+        assert (status, body) == (200, {"result": {"ok": True}})
+        assert "by=peer" in caplog.text
+    finally:
+        server.shutdown(); server.server_close()
+
+
+def test_listed_peer_uid_cannot_write_or_use_a_wrong_token(tmp_path):
+    import os
+    server, _ = _peer_server(tmp_path, [os.getuid()])
+    try:
+        assert call(server.server_address, "POST", "/v1/operations/change", {}, token=None)[0] == 403
+        assert call(server.server_address, "POST", "/v1/operations/change", {})[0] == 200  # real token
+        # A presented-but-wrong token never falls back to the peer identity.
+        assert call(server.server_address, "POST", "/v1/operations/look", {}, token="wrong")[0] == 401
+    finally:
+        server.shutdown(); server.server_close()
+
+
+def test_unlisted_peer_uid_is_unauthorised(tmp_path):
+    import os
+    server, _ = _peer_server(tmp_path, [os.getuid() + 1])
+    try:
+        assert call(server.server_address, "POST", "/v1/operations/look", {}, token=None)[0] == 401
+        assert call(server.server_address, "GET", "/v1/operations", token=None)[0] == 401
+    finally:
+        server.shutdown(); server.server_close()
+
+
+def test_no_peer_uids_means_token_only(api):
+    assert call(api, "POST", "/v1/operations/boom", {}, token=None)[0] == 401

@@ -26,7 +26,8 @@ class _Handler(BaseHTTPRequestHandler):
 
     def _reply(self, status, body, name="-"):
         data = json.dumps(body).encode()
-        audit.info("%s %s op=%s status=%d", self.command, self.path, name, status)
+        audit.info("%s %s op=%s status=%d by=%s", self.command, self.path, name, status,
+                   getattr(self, "principal", None) or "-")
         self.send_response(status)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(data)))
@@ -81,22 +82,40 @@ class _Handler(BaseHTTPRequestHandler):
             self.close_connection = True
         self._reply(status, body, name)
 
-    def _authorised(self):
-        return auth.check(self.server.token, self.headers.get("Authorization"))
+    def _principal(self):
+        """'token' (full access), 'peer' (a listed uid, read-only) or None."""
+        header = self.headers.get("Authorization")
+        if header:  # a presented credential must be right; never fall back to the peer
+            return "token" if auth.check(self.server.token, header) else None
+        try:
+            if auth.peer_uid(self.request) in self.server.peer_uids:
+                return "peer"
+        except OSError:
+            pass
+        return None
 
     def do_GET(self):
-        if not self._authorised():
+        self.principal = self._principal()
+        if not self.principal:
             return self._reply(401, {"error": "unauthorised"})
         if self.path == PREFIX:
             return self._reply(200, {"api": API_VERSION, "operations": self.server.registry.names()})
         self._reply(404, {"error": "not found"})
 
     def do_POST(self):
-        if not self._authorised():
+        self.principal = self._principal()
+        if not self.principal:
             return self._reject(401, {"error": "unauthorised"})
         if not self.path.startswith(PREFIX + "/"):
             return self._reject(404, {"error": "not found"})
         name = self.path[len(PREFIX) + 1:]
+        if self.principal == "peer":
+            try:
+                writes = self.server.registry.get(name).kind != "read"
+            except UnknownOperation:
+                writes = False  # reported as unknown below
+            if writes:
+                return self._reject(403, {"error": "forbidden"}, name)
         try:
             length = int(self.headers.get("Content-Length", "0"))
             if not 0 <= length <= MAX_BODY:
@@ -123,9 +142,10 @@ class _Handler(BaseHTTPRequestHandler):
 class Server(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
     daemon_threads = True
 
-    def __init__(self, path, registry, token):
+    def __init__(self, path, registry, token, peer_uids=(), socket_gid=None):
         self.registry = registry
         self.token = token
+        self.peer_uids = frozenset(peer_uids)  # callers trusted for read-only operations
         if os.path.exists(path):
             os.unlink(path)
         old = os.umask(0o117)  # socket mode 0660: root and the socket's group
@@ -133,6 +153,8 @@ class Server(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
             super().__init__(path, _Handler)
         finally:
             os.umask(old)
+        if socket_gid is not None:  # let that group connect; access is still decided per request
+            os.chown(path, -1, socket_gid)
 
     def get_request(self):
         request, _ = super().get_request()
