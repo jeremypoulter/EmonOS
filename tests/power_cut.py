@@ -93,19 +93,23 @@ def cut_qemu_power(target, command, state_dir: Path) -> dict:
         os.close(descriptor)
     returncode = process.wait(timeout=30)
     process.communicate(timeout=5)
-    # QEMUDriver.off() sends a graceful QMP quit and cannot handle an already
-    # dead monitor. Clear just its process/socket bookkeeping, not disk state.
+    # The killed QEMU cannot take a graceful QMP quit, so clear the driver's
+    # process bookkeeping (not disk state) and deactivate it. That closes its
+    # serial sockets, so restore_qemu_power() can activate it and start a fresh
+    # QEMU. labgrid 26 starts QEMU in on_activate() and on() only sends "cont";
+    # labgrid 25 starts it in on(). This sequence works with both.
     qemu._child = None
+    qemu.qmp = None
     qemu.status = 0
-    qemu._clientsocket.close()
-    qemu._clientsocket = None
+    target.deactivate(qemu)
     qemu._expect = PtxExpect(qemu)
     assert returncode in (-signal.SIGKILL, 128 + signal.SIGKILL), returncode
     return {"qemu_pid": pid, "signal": "SIGKILL", "returncode": returncode}
 
 
 def restore_qemu_power(target, command) -> None:
-    qemu = target.get_driver("QEMUDriver")
+    qemu = target.get_driver("QEMUDriver", activate=False)
+    target.activate(qemu)
     qemu.on()
     command.console.expect(boot_banner("A"), timeout=180)
     command.console.expect("emonos login: ", timeout=180)

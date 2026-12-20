@@ -150,14 +150,22 @@ def app_restart(params):
     service = params.get("service")
     if service not in APP_SERVICES:
         raise InvalidParams(f"service must be one of {', '.join(APP_SERVICES)}")
-    found = run_command(["docker", "ps", "-a", "-q", *_COMPOSE_FILTERS,
+    # Running containers only: restarting a stopped one would start it and undo a deliberate stop.
+    found = run_command(["docker", "ps", "-q", "--filter", "status=running", *_COMPOSE_FILTERS,
                          "--filter", f"label=com.docker.compose.service={service}"])
     ids = found.stdout.split()
     if found.returncode != 0 or len(ids) != 1:
-        raise RuntimeError(f"{service} container not found")
+        raise RuntimeError(f"{service} is not a single running container")
     # A bounded stop time: the database gets longer to flush than the others.
     grace = "90" if service == "db" else "10"
     result = run_command(["docker", "restart", "--time", grace, ids[0]], timeout=120)
     if result.returncode != 0:
         raise RuntimeError(f"restart of {service} failed")
     return {"restarted": service}
+
+
+@registry.register("app.monitor")
+def app_monitor(_params):
+    """Services the health monitor has given up on, and its recent restarts."""
+    from . import monitor
+    return monitor.current.snapshot() if monitor.current else {"running": False}
