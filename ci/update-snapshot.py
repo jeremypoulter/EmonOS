@@ -16,7 +16,8 @@ snapshot-bump workflow runs this script and opens a PR when files change (#74).
           disabled for that reason. The snapshot is only moved when the digest
           changes, and the digest is read just before the stamp is chosen.
 
-A pin never moves backwards.
+A pin never moves backwards, except that a new Ubuntu base digest always sets the
+snapshot to the fresh stamp, so the pair is never published half-moved.
 
 Usage: ci/update-snapshot.py DISTRO [--digest sha256:... | --fetch-digest]
            [--index FILE] [--now YYYYMMDDTHHMMSSZ] [--describe]
@@ -105,6 +106,7 @@ def fetch_digest(dockerfile):
 def move_pins(config, stamp, digest=None):
     """Rewrite the pins. Returns True when a file changed."""
     changed = False
+    digest_changed = False
     if digest is not None:
         if not DIGEST.fullmatch(digest):
             raise SystemExit(f"not a sha256 digest: {digest}")
@@ -116,13 +118,13 @@ def move_pins(config, stamp, digest=None):
             # Same base image: leave the snapshot alone, so no PR is opened.
             return False
         path.write_text(pattern.sub(lambda m: m.group(1) + digest, path.read_text(), count=1))
-        changed = True
+        changed = digest_changed = True
     for path, pattern in config["targets"]:
         text = path.read_text()
         match = pattern.search(text)
         if not match:
             raise SystemExit(f"{path}: no snapshot pin found")
-        if match.group(2) >= stamp:  # never move backwards
+        if match.group(2) >= stamp and not digest_changed:  # never move backwards
             print(f"{path.name}: already at {match.group(2)}")
             continue
         path.write_text(pattern.sub(lambda m: m.group(1) + stamp, text, count=1))
