@@ -1,0 +1,87 @@
+name: Snapshot bump (reusable)
+
+# Shared by debian-snapshot-bump.yml and ubuntu-builder-bump.yml. Runs
+# ci/update-snapshot.py for one distro and opens a PR if the pins moved (#74).
+# The PR runs the normal CI; merge it only when the builds and tests are green.
+
+on:
+  workflow_call:
+    inputs:
+      distro:
+        description: Which pins to move (debian or ubuntu)
+        required: true
+        type: string
+
+permissions: {}
+
+jobs:
+  bump:
+    name: Open ${{ inputs.distro }} snapshot bump PR
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Preflight - GitHub App credentials
+        env:
+          RENOVATE_APP_ID: ${{ vars.RENOVATE_APP_ID }}
+          RENOVATE_APP_PRIVATE_KEY: ${{ secrets.RENOVATE_APP_PRIVATE_KEY }}
+        run: |
+          if [ -z "$RENOVATE_APP_ID" ] || [ -z "$RENOVATE_APP_PRIVATE_KEY" ]; then
+            echo "::error::Set the RENOVATE_APP_ID variable and RENOVATE_APP_PRIVATE_KEY secret (the Renovate GitHub App)."
+            exit 1
+          fi
+
+      - name: Create GitHub App token
+        id: app-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          app-id: ${{ vars.RENOVATE_APP_ID }}
+          private-key: ${{ secrets.RENOVATE_APP_PRIVATE_KEY }}
+          # Least privilege: this job only pushes a branch and opens a PR.
+          permission-contents: write
+          permission-pull-requests: write
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          submodules: false
+          token: ${{ steps.app-token.outputs.token }}
+
+      - name: Move the snapshot pins
+        env:
+          DISTRO: ${{ inputs.distro }}
+        run: |
+          # Only the Ubuntu run uses --fetch-digest; Debian ignores it.
+          if [ "$DISTRO" = ubuntu ]; then
+            python3 -I ci/update-snapshot.py ubuntu --fetch-digest
+          else
+            python3 -I ci/update-snapshot.py "$DISTRO"
+          fi
+
+      - name: Open the bump PR
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          DISTRO: ${{ inputs.distro }}
+        run: |
+          if git diff --quiet; then
+            echo "The snapshot pins are already current."
+            exit 0
+          fi
+          python3 -I ci/update-snapshot.py "$DISTRO" --describe > /tmp/pr.env
+          branch=$(sed -n 's/^branch=//p' /tmp/pr.env)
+          title=$(sed -n 's/^title=//p' /tmp/pr.env)
+          body=$(sed -n 's/^body=//p' /tmp/pr.env)
+          if [ -n "$(gh pr list --head "$branch" --state all --json number --jq '.[].number')" ]; then
+            echo "A PR for $branch already exists; nothing to do."
+            exit 0
+          fi
+          # No PR yet. Reuse the branch if an earlier run pushed it and then
+          # failed before creating the PR.
+          if ! git ls-remote --exit-code --heads origin "$branch" >/dev/null; then
+            git config user.name "EmonOS Renovate"
+            git config user.email "renovate@users.noreply.github.com"
+            git checkout -b "$branch"
+            git add -u
+            git commit -m "$title"
+            git push origin "$branch"
+          fi
+          gh pr create --base "${GITHUB_REF_NAME}" --head "$branch" \
+            --title "$title" --label area:deps --body "$body"

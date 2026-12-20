@@ -2,9 +2,9 @@ name: Debian snapshot bump
 
 # The Debian image and its builder install packages from snapshot.debian.org at
 # a pinned timestamp (DEBIAN_SNAPSHOT, set in ci/builder/debian.Dockerfile and
-# debian/build.sh). Renovate has no datasource for it, so this job moves both
-# pins to a recent settled capture weekly and opens a PR (#74). The PR runs the
-# normal CI; merge it only when the builds and tests are green.
+# debian/build.sh). Renovate has no datasource for it, so this weekly job moves
+# both pins to a recent settled capture. See snapshot-bump.yml and
+# ci/update-snapshot.py (#74).
 
 on:
   schedule:
@@ -19,64 +19,7 @@ concurrency:
 
 jobs:
   bump:
-    name: Open Debian snapshot bump PR
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    steps:
-      - name: Preflight - GitHub App credentials
-        env:
-          RENOVATE_APP_ID: ${{ vars.RENOVATE_APP_ID }}
-          RENOVATE_APP_PRIVATE_KEY: ${{ secrets.RENOVATE_APP_PRIVATE_KEY }}
-        run: |
-          if [ -z "$RENOVATE_APP_ID" ] || [ -z "$RENOVATE_APP_PRIVATE_KEY" ]; then
-            echo "::error::Set the RENOVATE_APP_ID variable and RENOVATE_APP_PRIVATE_KEY secret (the Renovate GitHub App)."
-            exit 1
-          fi
-
-      - name: Create GitHub App token
-        id: app-token
-        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
-        with:
-          app-id: ${{ vars.RENOVATE_APP_ID }}
-          private-key: ${{ secrets.RENOVATE_APP_PRIVATE_KEY }}
-          # Least privilege: this job only pushes a branch and opens a PR.
-          permission-contents: write
-          permission-pull-requests: write
-
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
-        with:
-          submodules: false
-          token: ${{ steps.app-token.outputs.token }}
-
-      - name: Move the snapshot pin
-        run: python3 -I ci/update-debian-snapshot.py
-
-      - name: Open the bump PR
-        env:
-          GH_TOKEN: ${{ steps.app-token.outputs.token }}
-        run: |
-          if git diff --quiet -- ci/builder/debian.Dockerfile debian/build.sh; then
-            echo "The snapshot pin is already current."
-            exit 0
-          fi
-          stamp=$(sed -n 's/^ARG DEBIAN_SNAPSHOT=//p' ci/builder/debian.Dockerfile)
-          branch="deps/debian-snapshot-$stamp"
-          title="debian: move the snapshot pin to $stamp"
-          if [ -n "$(gh pr list --head "$branch" --state all --json number --jq '.[].number')" ]; then
-            echo "A PR for $branch already exists; nothing to do."
-            exit 0
-          fi
-          # No PR yet. Reuse the branch if an earlier run pushed it and then
-          # failed before creating the PR.
-          if ! git ls-remote --exit-code --heads origin "$branch" >/dev/null; then
-            git config user.name "EmonOS Renovate"
-            git config user.email "renovate@users.noreply.github.com"
-            git checkout -b "$branch"
-            git add ci/builder/debian.Dockerfile debian/build.sh
-            git commit -m "$title"
-            git push origin "$branch"
-          fi
-          gh pr create --base "${GITHUB_REF_NAME}" --head "$branch" \
-            --title "$title" \
-            --label area:deps \
-            --body "Automated move of \`DEBIAN_SNAPSHOT\` in the builder image and \`debian/build.sh\` to a settled snapshot.debian.org capture (#74). Merge only when the Debian builds and tests are green."
+    uses: ./.github/workflows/snapshot-bump.yml
+    with:
+      distro: debian
+    secrets: inherit
