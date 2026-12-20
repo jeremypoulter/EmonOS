@@ -61,11 +61,16 @@ def test_ubuntu_same_digest_changes_nothing(tmp_path):
     assert config["dockerfile"].read_text() == before
 
 
-def test_snapshot_never_moves_backwards(tmp_path):
+def test_snapshot_never_moves_backwards_without_a_digest(tmp_path):
+    config = ubuntu_config(tmp_path)
+    assert not module.move_pins(config, "20260101T000000Z")
+    assert "UBUNTU_SNAPSHOT=20261001T000000Z" in config["dockerfile"].read_text()
+
+
+def test_new_digest_always_moves_the_snapshot_with_it(tmp_path):
     config = ubuntu_config(tmp_path)
     module.move_pins(config, "20260101T000000Z", NEW)
-    text = config["dockerfile"].read_text()
-    assert "UBUNTU_SNAPSHOT=20261001T000000Z" in text and NEW in text
+    assert config["dockerfile"].read_text() == f"FROM ubuntu:24.04@{NEW}\nARG UBUNTU_SNAPSHOT=20260101T000000Z\n"
 
 
 def test_ubuntu_branch_is_keyed_on_the_digest(tmp_path):

@@ -101,7 +101,7 @@ jobs:
       - name: Test host-side helpers
         run: |
           mkdir -p "output/test-results/$TARGET"
-          python -m pytest -q --junitxml="output/test-results/$TARGET/host-junit.xml" tests/test_qemu_launcher.py tests/test_docker_archive.py tests/test_ota_scripts.py tests/test_flash_script.py tests/test_health.py tests/test_preload.py tests/test_ci_evidence.py tests/test_rpi_boot_lock.py tests/test_rpi_boot_bump.py tests/test_debian_snapshot_bump.py tests/test_tryboot_backend.py tests/test_supervisor_wiring.py
+          python -m pytest -q --junitxml="output/test-results/$TARGET/host-junit.xml" tests/test_qemu_launcher.py tests/test_docker_archive.py tests/test_ota_scripts.py tests/test_flash_script.py tests/test_health.py tests/test_preload.py tests/test_ci_evidence.py tests/test_rpi_boot_lock.py tests/test_rpi_boot_bump.py tests/test_snapshot_bump.py tests/test_tryboot_backend.py tests/test_supervisor_wiring.py
 
       - name: Test supervisor (host only)
         run: python -m pytest -q --junitxml="output/test-results/$TARGET/supervisor-junit.xml" common/supervisor
