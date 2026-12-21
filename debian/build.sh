@@ -43,7 +43,7 @@ root=$work/rootfs
 # Debian trixie, trixie-updates and trixie-security all come from
 # snapshot.debian.org, and Docker's key is pinned by fingerprint. Keep
 # DEBIAN_SNAPSHOT equal to the builder image's.
-snapshot=${DEBIAN_SNAPSHOT:-20261212T143806Z}
+snapshot=${DEBIAN_SNAPSHOT:-20261219T022952Z}
 docker_key_fpr=9DC858229FC7DD38854AE2D88D81803C0EBFCD88
 
 export SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH:-$(git -C "$src" log -1 --format=%ct)}
