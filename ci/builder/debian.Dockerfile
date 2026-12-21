@@ -16,7 +16,7 @@ RUN apt-get update \
  && apt-get install --yes --no-install-recommends ca-certificates \
  && rm -rf /var/lib/apt/lists/*
 
-ARG DEBIAN_SNAPSHOT=20261219T022952Z
+ARG DEBIAN_SNAPSHOT=20261219T143539Z
 RUN if [ -n "$DEBIAN_SNAPSHOT" ]; then \
       printf '%s\n' \
         'Types: deb' \
