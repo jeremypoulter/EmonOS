@@ -23,3 +23,12 @@ The ruleset protects the default branch:
 "Require branches to be up to date" is off for EmonOS and on for the
 emoncms-docker fork. A merge queue waits until the repository moves to the OEM
 organisation; `ci.yml` already has the `merge_group` trigger it will need.
+
+## Board status sync
+
+`sync-board-status.sh` reconciles the Status field of the
+[project board](https://github.com/users/jeremypoulter/projects/3) with live
+issue state. It needs `gh` with the `project` scope and `jq`, and is a dry run
+unless given `--apply`. Closed issues not marked Done become Done, and open
+issues marked Done go back to In Progress. Todo, In Progress and Blocked are
+otherwise left to be set by hand.
