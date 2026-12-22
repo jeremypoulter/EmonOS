@@ -33,13 +33,16 @@ field_id=$(jq -r '.fields[] | select(.name=="Status").id' <<<"$fields")
 opt() { jq -r --arg n "$1" '.fields[] | select(.name=="Status").options[] | select(.name==$n).id' <<<"$fields"; }
 project_id=$(gh project view "$number" --owner "$owner" --format json --jq .id)
 items=$(gh project item-list "$number" --owner "$owner" --limit 1000 --format json)
+# Refuse to reconcile a truncated snapshot: missing items would look "not on the board".
+jq -e '(.items | length) >= .totalCount' <<<"$items" >/dev/null ||
+  { echo "board has more items than the 1000 fetched; refusing to continue" >&2; exit 1; }
 
 for repo in "${repos[@]}"; do
   gh api "repos/$repo/issues?state=all&per_page=100" --paginate \
     --jq '.[] | select(.pull_request|not) | [.number,.state,.title] | @tsv' |
   while IFS=$'\t' read -r n state title; do
     row=$(jq -r --arg r "$repo" --argjson n "$n" \
-      '.items[] | select(.content.repository==$r and .content.number==$n) | [.id,(.status // "")] | @tsv' <<<"$items")
+      '.items[] | select((.content.repository|ascii_downcase)==($r|ascii_downcase) and .content.number==$n) | [.id,(.status // "")] | @tsv' <<<"$items")
     [ -n "$row" ] || continue   # not on the board
     IFS=$'\t' read -r item cur <<<"$row"
     want=
