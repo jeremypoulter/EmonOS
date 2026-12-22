@@ -34,7 +34,6 @@ opt() { jq -r --arg n "$1" '.fields[] | select(.name=="Status").options[] | sele
 project_id=$(gh project view "$number" --owner "$owner" --format json --jq .id)
 items=$(gh project item-list "$number" --owner "$owner" --limit 1000 --format json)
 
-changes=0
 for repo in "${repos[@]}"; do
   gh api "repos/$repo/issues?state=all&per_page=100" --paginate \
     --jq '.[] | select(.pull_request|not) | [.number,.state,.title] | @tsv' |
