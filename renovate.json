@@ -54,6 +54,22 @@
   ],
   "packageRules": [
     {
+      "description": "Automerge everything except major versions once the required CI result is green",
+      "matchUpdateTypes": ["minor", "patch", "pin", "pinDigest", "digest", "lockFileMaintenance"],
+      "automerge": true
+    },
+    {
+      "description": "Major versions need a manual merge, except GitHub Actions majors",
+      "matchUpdateTypes": ["major"],
+      "automerge": false
+    },
+    {
+      "description": "GitHub Actions majors automerge too (action releases keep their inputs stable and are exercised by CI)",
+      "matchManagers": ["github-actions"],
+      "matchUpdateTypes": ["major"],
+      "automerge": true
+    },
+    {
       "description": "Ubuntu 26.04 for the Buildroot builder is parked (#104); keep the builder on the 24.04 LTS line until the base choice is made",
       "matchManagers": ["dockerfile"],
       "matchPackageNames": ["ubuntu"],
@@ -78,18 +94,6 @@
       "matchManagers": ["custom.regex"],
       "matchFileNames": ["common/app/images.lock"],
       "commitMessageTopic": "application image {{depName}}"
-    },
-    {
-      "description": "Digest and pin updates with no version change automerge once CI result (full VM test suite) is green",
-      "matchUpdateTypes": ["digest", "pin", "pinDigest"],
-      "matchManagers": ["custom.regex", "github-actions"],
-      "automerge": true
-    },
-    {
-      "description": "Actions that receive the Renovate App credential always need a manual merge",
-      "matchManagers": ["github-actions"],
-      "matchPackageNames": ["actions/create-github-app-token", "renovatebot/github-action"],
-      "automerge": false
     },
     {
       "description": "Keep the Docker packages in step: bump them together in one PR",
