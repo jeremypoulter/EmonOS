@@ -53,10 +53,15 @@
   ],
   "packageRules": [
     {
-      "description": "Major versions need a manual merge, except GitHub Actions majors",
+      "description": "Major versions need a manual merge",
       "matchUpdateTypes": ["major"],
-      "matchManagers": ["!github-actions"],
       "automerge": false
+    },
+    {
+      "description": "GitHub Actions majors automerge too",
+      "matchManagers": ["github-actions"],
+      "matchUpdateTypes": ["major"],
+      "automerge": true
     },
     {
       "description": "Ubuntu 26.04 for the Buildroot builder is parked (#104); keep the builder on the 24.04 LTS line until the base choice is made",
