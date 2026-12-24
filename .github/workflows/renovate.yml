@@ -2,7 +2,7 @@ name: Renovate
 
 on:
   schedule:
-    - cron: "37 * * * *"
+    - cron: "37 3 * * *"
   push:
     branches: [main]
   # Re-run when CI finishes on a Renovate PR so it can automerge it, and rebase the rest
