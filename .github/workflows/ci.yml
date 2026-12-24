@@ -62,6 +62,9 @@ jobs:
             grep -qx 'BR2_CCACHE=y' "buildroot-external/configs/${target}_defconfig"
           done
 
+      - name: Validate Renovate configuration
+        run: ci/validate-renovate.sh
+
       - name: Compile Python test harness
         run: python3 -m py_compile tests/*.py common/app/*.py
 
