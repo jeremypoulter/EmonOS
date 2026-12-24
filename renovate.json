@@ -86,6 +86,12 @@
       "automerge": true
     },
     {
+      "description": "Actions that receive the Renovate App credential always need a manual merge",
+      "matchManagers": ["github-actions"],
+      "matchPackageNames": ["actions/create-github-app-token", "renovatebot/github-action"],
+      "automerge": false
+    },
+    {
       "description": "Keep the Docker packages in step: bump them together in one PR",
       "matchManagers": ["custom.regex"],
       "matchFileNames": ["debian/mkosi.conf"],
