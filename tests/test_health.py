@@ -316,7 +316,7 @@ else:
 with open(dest, 'w') as output:
     output.write(body)
 """)
-    key_file = tmp_path / "test-api-key"
+    key_file = tmp_path / "probe-api-key"
     login_log = tmp_path / "logins"
     env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}", "TMPDIR": str(tmp_path),
            "EMONOS_HEALTH_KEY_FILE": str(key_file), "LOGIN_LOG": str(login_log)}

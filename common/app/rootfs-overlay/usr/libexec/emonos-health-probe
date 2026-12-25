@@ -12,14 +12,22 @@ fail() { echo "$1" >&2; exit 1; }
 systemctl is-active --quiet emonos-app.service || fail 'application service not active'
 curl -fsS --max-time 5 -H 'Cache-Control: no-cache' "$base/" \
     -o /dev/null || fail 'HTTP request failed'
-key_file=${EMONOS_HEALTH_KEY_FILE:-/mnt/data/health/test-api-key}
+# test-api-key is the operator's write key (read by emonos-app-check too): this
+# probe only reads it and never changes or deletes it. The key the probe obtains
+# by logging in is a read key and goes to its own cache file instead.
+key_file=${EMONOS_HEALTH_KEY_FILE:-/mnt/data/health/probe-api-key}
 key=${EMONOS_APP_TEST_APIKEY:-}
 cached=0
+logged_in=0
+if [ -z "$key" ] && [ -r /mnt/data/health/test-api-key ]; then
+    key=$(cat /mnt/data/health/test-api-key)
+fi
 if [ -z "$key" ] && [ -r "$key_file" ]; then
     key=$(cat "$key_file")
     cached=1
 fi
 if [ -z "$key" ]; then
+    logged_in=1
     curl -fsS --max-time 5 -X POST --data-urlencode "username=$user" \
         --data-urlencode "password=$password" "$base/user/auth.json" \
         -o "$work/auth.json" || fail 'authentication request failed'
@@ -52,7 +60,7 @@ jq -e 'def digits: tostring | length > 0 and
     (.name | type == "string") and (.engine | digits))' \
     "$work/feeds.json" >/dev/null 2>&1 || { drop_cached; fail 'feed-list response has unexpected shape'; }
 # The request worked: keep the key for later probes (best effort, atomic).
-if [ "$cached" -eq 0 ] && [ -z "${EMONOS_APP_TEST_APIKEY:-}" ] && [ -d "$(dirname "$key_file")" ]; then
+if [ "$logged_in" -eq 1 ] && [ -d "$(dirname "$key_file")" ]; then
     if printf '%s\n' "$key" > "$key_file.tmp"; then
         mv "$key_file.tmp" "$key_file" || true
     fi
