@@ -19,7 +19,7 @@ concurrency:
 jobs:
   bump:
     name: Open Pi boot packages bump PR
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 15
     steps:
       - name: Preflight - GitHub App credentials

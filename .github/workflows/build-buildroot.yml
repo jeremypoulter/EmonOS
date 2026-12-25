@@ -27,7 +27,7 @@ permissions:
 jobs:
   build:
     name: Build buildroot ${{ inputs.target }}
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     # A cold Buildroot build took about 94 minutes on a standard hosted runner.
     timeout-minutes: 180
     env:
