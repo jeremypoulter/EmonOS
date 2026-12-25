@@ -1,8 +1,9 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
   "extends": ["config:recommended"],
-  "automerge": false,
-  "dependencyDashboard": true,
+  "automerge": true,
+  "automergeStrategy": "rebase",
+  "rebaseWhen": "behind-base-branch",
   "labels": ["area:deps"],
   "prConcurrentLimit": 5,
   "enabledManagers": ["github-actions", "custom.regex", "dockerfile", "pip_requirements"],
@@ -52,6 +53,17 @@
     }
   ],
   "packageRules": [
+    {
+      "description": "Major versions need a manual merge",
+      "matchUpdateTypes": ["major"],
+      "automerge": false
+    },
+    {
+      "description": "GitHub Actions majors automerge too",
+      "matchManagers": ["github-actions"],
+      "matchUpdateTypes": ["major"],
+      "automerge": true
+    },
     {
       "description": "GitHub-hosted runner images (runs-on: ubuntu-24.04): a new major is only usable once actionlint knows the label and the runner is generally available; move these by hand deliberately",
       "matchManagers": ["github-actions"],

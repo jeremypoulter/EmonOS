@@ -3,7 +3,7 @@
   "platform": "github",
   "onboarding": false,
   "requireConfig": "required",
-  "gitAuthor": "EmonOS Renovate <renovate@users.noreply.github.com>",
+  "gitAuthor": "emonos-renovate[bot] <361333600+emonos-renovate[bot]@users.noreply.github.com>",
   "allowedCommands": [],
   "automerge": false
 }
