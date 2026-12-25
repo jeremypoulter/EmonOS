@@ -12,9 +12,12 @@ fail() { echo "$1" >&2; exit 1; }
 systemctl is-active --quiet emonos-app.service || fail 'application service not active'
 curl -fsS --max-time 5 -H 'Cache-Control: no-cache' "$base/" \
     -o /dev/null || fail 'HTTP request failed'
+key_file=${EMONOS_HEALTH_KEY_FILE:-/mnt/data/health/test-api-key}
 key=${EMONOS_APP_TEST_APIKEY:-}
-if [ -z "$key" ] && [ -r /mnt/data/health/test-api-key ]; then
-    key=$(cat /mnt/data/health/test-api-key)
+cached=0
+if [ -z "$key" ] && [ -r "$key_file" ]; then
+    key=$(cat "$key_file")
+    cached=1
 fi
 if [ -z "$key" ]; then
     curl -fsS --max-time 5 -X POST --data-urlencode "username=$user" \
@@ -34,13 +37,21 @@ if [ -z "$key" ]; then
             (. >= 65 and . <= 70) or (. >= 97 and . <= 102))))' "$work/auth.json") || \
         fail 'authentication did not return an API key'
 fi
-printf '%s' "$key" | grep -Eq '^[0-9a-fA-F]{32}$' || fail 'invalid test API key'
+# A cached key that no longer works (for example the account was recreated) is
+# dropped, so the next probe logs in again; a working key means the health check
+# never logs in, which emoncms rate-limits to 10 attempts per 15 minutes.
+drop_cached() { [ "$cached" -eq 0 ] || rm -f "$key_file"; }
+printf '%s' "$key" | grep -Eq '^[0-9a-fA-F]{32}$' || { drop_cached; fail 'invalid test API key'; }
 curl -fsS --max-time 5 -H 'Cache-Control: no-cache' -G "$base/feed/list.json" \
     --data-urlencode "apikey=$key" --data-urlencode "_health=$(cat /proc/uptime)" \
-    -o "$work/feeds.json" || fail 'authenticated feed-list request failed'
+    -o "$work/feeds.json" || { drop_cached; fail 'authenticated feed-list request failed'; }
 jq -e 'def digits: tostring | length > 0 and
       (explode | all(.[]; . >= 48 and . <= 57));
     type == "array" and all(.[];
     type == "object" and (.id | digits) and
     (.name | type == "string") and (.engine | digits))' \
     "$work/feeds.json" >/dev/null 2>&1 || fail 'feed-list response has unexpected shape'
+# The request worked: keep the key for later probes (best effort, atomic).
+if [ "$cached" -eq 0 ] && [ -z "${EMONOS_APP_TEST_APIKEY:-}" ] && [ -d "$(dirname "$key_file")" ]; then
+    printf '%s\n' "$key" > "$key_file.tmp" && mv "$key_file.tmp" "$key_file" || true
+fi

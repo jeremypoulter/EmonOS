@@ -114,10 +114,9 @@ def test_rauc_status(command, target_name: str) -> None:
         kernel = slots[f"kernel.{index}"]
         rootfs = slots[f"rootfs.{index}"]
         assert kernel["bootname"] == bootname
-        # U-Boot marked the factory B slot bad; the tryboot backend reports a
-        # slot good until RAUC or the health service marks it bad.
-        factory_b = "good" if target_name == "rpi4" else "bad"
-        assert kernel["boot_status"] == ("good" if index == 0 else factory_b)
+        # Factory slot B holds a copy of A and is reported bad on every target
+        # (the Pi tryboot images ship the emonos-bad-B marker).
+        assert kernel["boot_status"] == ("good" if index == 0 else "bad")
         assert rootfs["parent"] == f"kernel.{index}"
         assert kernel["state"] == ("booted" if index == 0 else "inactive")
         for slot in (kernel, rootfs):

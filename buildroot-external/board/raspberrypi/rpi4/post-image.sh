@@ -26,6 +26,9 @@ cp "${BOARD_DIR}/config.txt" "${BINARIES_DIR}/config.txt"
 # self-contained A and B boot slots. Factory state: A committed, no trial.
 printf '[all]\ntryboot_a_b=1\nboot_partition=2\n[tryboot]\nboot_partition=2\n' \
     > "${BINARIES_DIR}/autoboot.txt"
+# Slot B holds a copy of A until the first update; RAUC reports it bad, as the
+# GRUB boot state does on x86 and as the Debian Pi image does.
+: > "${BINARIES_DIR}/emonos-bad-B"
 # The firmware keeps the DTB's hard-coded cgroup_disable=memory when it merges
 # cmdline.txt, so cgroup_enable=memory is needed for Docker memory limits.
 # panic=10, the kernel hang-to-panic options and the watchdog (config.txt) return

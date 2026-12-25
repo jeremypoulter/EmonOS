@@ -41,6 +41,7 @@ def main() -> None:
     autoboot = mcopy(image, offsets["boot"], "autoboot.txt").decode()
     require("tryboot_a_b=1" in autoboot and autoboot.count("boot_partition=2") == 2,
             "factory autoboot.txt does not commit slot A with no trial")
+    mcopy(image, offsets["boot"], "emonos-bad-B")  # factory slot B is reported bad
     for slot, name, uuid in (
         ("A", "kernel-a", "8d3d53e3-6d49-4c38-8349-aff6859e82fd"),
         ("B", "kernel-b", "a3ec664e-32ce-4665-95ea-7ae90ce9aa20"),
