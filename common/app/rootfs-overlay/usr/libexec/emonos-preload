@@ -53,7 +53,8 @@ test "$hash_status" -eq 0
 actual=$(cat "$work/actual")
 if test "$actual" != "$expected"; then
     echo "emonos-preload: archive checksum mismatch (expected $expected, got $actual)" >&2
-    exit 1
+    # 2 is not retried by the unit: a corrupt archive will not fix itself.
+    exit 2
 fi
 
 # Persist Docker's successful import before publishing the completion marker.

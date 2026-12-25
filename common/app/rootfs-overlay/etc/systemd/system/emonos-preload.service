@@ -13,7 +13,13 @@ Type=oneshot
 # itself took 2.6 s (#97). '-' ignores a card or adapter without discard.
 # fstrim is found on PATH: Buildroot installs it in /usr/bin, Debian in /usr/sbin.
 ExecStartPre=-/bin/sh -c 'test -e /mnt/data/.preload.done || fstrim -v /mnt/data'
-ExecStart=/usr/libexec/emonos-preload
+# The load is retried (three attempts, not on a checksum mismatch, which exits
+# 2). On a Pi without an RTC, systemd-timesyncd steps the clock by weeks in the
+# middle of the first load; containerd then expires the lease of the in-flight
+# ingest and the load fails (seen on the Buildroot bench Pi). The retry runs on
+# the corrected clock. This is a loop here, not Restart=, so emonos-app, which
+# requires this unit, still sees one successful start.
+ExecStart=/bin/sh -c 'for attempt in 1 2 3; do /usr/libexec/emonos-preload && exit 0; status=$?; [ "$status" -ne 2 ] || exit 2; sleep 5; done; exit "$status"'
 RemainAfterExit=yes
 # On a factory first boot emonos-health waits up to 3600 s for this unit's
 # completion marker. Bound the load to match, so a hung load ends too.
