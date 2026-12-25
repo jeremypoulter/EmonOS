@@ -65,6 +65,14 @@
       "automerge": true
     },
     {
+      "description": "GitHub-hosted runner images (runs-on: ubuntu-24.04): a new major is only usable once actionlint knows the label and the runner is generally available; move these by hand deliberately",
+      "matchManagers": ["github-actions"],
+      "matchDepTypes": ["github-runner"],
+      "matchPackageNames": ["ubuntu"],
+      "matchUpdateTypes": ["major"],
+      "enabled": false
+    },
+    {
       "description": "Ubuntu 26.04 for the Buildroot builder is parked (#104); keep the builder on the 24.04 LTS line until the base choice is made",
       "matchManagers": ["dockerfile"],
       "matchPackageNames": ["ubuntu"],
