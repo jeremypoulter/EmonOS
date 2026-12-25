@@ -50,7 +50,7 @@ jq -e 'def digits: tostring | length > 0 and
     type == "array" and all(.[];
     type == "object" and (.id | digits) and
     (.name | type == "string") and (.engine | digits))' \
-    "$work/feeds.json" >/dev/null 2>&1 || fail 'feed-list response has unexpected shape'
+    "$work/feeds.json" >/dev/null 2>&1 || { drop_cached; fail 'feed-list response has unexpected shape'; }
 # The request worked: keep the key for later probes (best effort, atomic).
 if [ "$cached" -eq 0 ] && [ -z "${EMONOS_APP_TEST_APIKEY:-}" ] && [ -d "$(dirname "$key_file")" ]; then
     printf '%s\n' "$key" > "$key_file.tmp" && mv "$key_file.tmp" "$key_file" || true
