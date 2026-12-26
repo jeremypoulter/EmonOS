@@ -210,7 +210,7 @@ rpi4)
         cp "$here/rpi/config.txt" "$slotdir/config.txt"
         # cgroup_enable: the Pi's device tree disables the memory controller,
         # which Docker needs. panic=10 resets a hung trial so tryboot falls back.
-        printf '%s\n' "console=ttyS0,115200 earlycon=bcm2835aux,mmio32,0xfe215040 8250.nr_uarts=1 root=PARTUUID=$partuuid rootfstype=squashfs rootwait=30 ro panic=10 cgroup_enable=memory cgroup_memory=1 rauc.slot=$(echo $slot | tr a-z A-Z) systemd.condition-first-boot=true" \
+        printf '%s\n' "console=ttyS0,115200 earlycon=bcm2835aux,mmio32,0xfe215040 8250.nr_uarts=1 root=PARTUUID=$partuuid rootfstype=squashfs rootwait=30 ro panic=10 cgroup_enable=memory rauc.slot=$(echo $slot | tr a-z A-Z) systemd.condition-first-boot=true" \
             > "$slotdir/cmdline.txt"
         find "$slotdir" -depth -print0 | xargs -0 -r touch -h -d "@$SOURCE_DATE_EPOCH"
         # 64 MiB: the firmware set is about half that. Fail rather than truncate.
@@ -250,7 +250,7 @@ x86-64-vm)
     # (built before mkosi.postinst.chroot limits the modules) in /boot; the
     # kernel slot has its own copies.
     find "$root/boot" -mindepth 1 -delete
-    mksquashfs "$kdir" "$images/kernel.img" -noappend -comp gzip -all-root >/dev/null
+    mksquashfs "$kdir" "$images/kernel.img" -noappend -comp gzip -b 131072 -all-root >/dev/null
     test "$(wc -c < "$images/kernel.img")" -lt $((32 * 1024 * 1024))
     truncate -s 32M "$images/kernel.img"
 

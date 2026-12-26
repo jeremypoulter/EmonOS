@@ -5,3 +5,7 @@ kernel=kernel8.img
 initramfs initrd.img followkernel
 enable_uart=1
 disable_splash=1
+# A trial slot that hangs only falls back if the hardware watchdog resets the
+# board, so the firmware must hand the watchdog to the kernel early (same as
+# the Buildroot Pi board).
+dtparam=watchdog=on
