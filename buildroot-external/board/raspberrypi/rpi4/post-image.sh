@@ -3,7 +3,7 @@ set -euo pipefail
 umask 022
 
 BOARD_DIR=$(dirname "$0")
-# shellcheck source=meta
+# shellcheck source=/dev/null
 . "${BOARD_DIR}/meta"
 COMMON_DIR=$(CDPATH='' cd -- "${BOARD_DIR}/../../../../common" && pwd)
 GENIMAGE_TMP="${BUILD_DIR}/genimage.tmp"
