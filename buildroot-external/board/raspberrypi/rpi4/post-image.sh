@@ -3,8 +3,8 @@ set -euo pipefail
 umask 022
 
 BOARD_DIR=$(dirname "$0")
-# shellcheck source=/dev/null
-. "${BOARD_DIR}/meta"
+# meta holds KEY=VALUE lines, not all of them shell-safe: read only the key needed.
+PARTITION_TABLE_TYPE=$(sed -n 's/^PARTITION_TABLE_TYPE=//p' "${BOARD_DIR}/meta")
 COMMON_DIR=$(CDPATH='' cd -- "${BOARD_DIR}/../../../../common" && pwd)
 GENIMAGE_TMP="${BUILD_DIR}/genimage.tmp"
 ROOTPATH_TMP=$(mktemp -d)
