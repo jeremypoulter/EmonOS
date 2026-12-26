@@ -4,6 +4,9 @@ image boot-control.vfat {
         file autoboot.txt {
             image = "autoboot.txt"
         }
+        file emonos-bad-B {
+            image = "emonos-bad-B"
+        }
     }
 
     size = 8M

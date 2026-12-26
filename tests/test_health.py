@@ -291,3 +291,44 @@ def test_monitor_keeps_only_the_newest_five_failure_captures(tmp_path):
     for day in range(4, 8):
         assert {f"old{day}.json", f"old{day}.web.log"} <= names
     assert not any(name.startswith(f"old{day}.") for day in range(1, 4) for name in names)
+
+
+def test_probe_logs_in_once_and_reuses_the_cached_key(tmp_path):
+    """Issue 119: emoncms allows 10 logins per 15 minutes, so only the first probe may log in."""
+    if not shutil.which("jq"):
+        pytest.skip("install jq for host-only JSON probe tests")
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    executable(bin_dir / "systemctl", "#!/bin/sh\nexit 0\n")
+    executable(bin_dir / "curl", """#!/usr/bin/env python3
+import json, os, sys
+args = sys.argv[1:]
+dest = args[args.index('-o')+1]
+joined = ' '.join(args)
+if 'feed/list.json' in joined:
+    body = '[]' if 'apikey=' + 'a' * 32 in joined else '{"success": false}'
+elif '/user/auth.json' in joined:
+    with open(os.environ['LOGIN_LOG'], 'a') as log:
+        log.write('login\\n')
+    body = json.dumps({'success': True, 'apikey_read': 'a' * 32})
+else:
+    body = '<html>emoncms</html>'
+with open(dest, 'w') as output:
+    output.write(body)
+""")
+    key_file = tmp_path / "probe-api-key"
+    login_log = tmp_path / "logins"
+    env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}", "TMPDIR": str(tmp_path),
+           "EMONOS_HEALTH_KEY_FILE": str(key_file), "LOGIN_LOG": str(login_log)}
+    env.pop("EMONOS_APP_TEST_APIKEY", None)
+    probe = str(OVERLAY / "usr/libexec/emonos-health-probe")
+    for _ in range(3):
+        assert subprocess.run([probe], capture_output=True, text=True, env=env).returncode == 0
+    assert login_log.read_text().count("login") == 1
+    assert key_file.read_text().strip() == "a" * 32
+    # A cached key that stops working is dropped so the next probe logs in again.
+    key_file.write_text("b" * 32 + "\n")
+    assert subprocess.run([probe], capture_output=True, text=True, env=env).returncode != 0
+    assert not key_file.exists()
+    assert subprocess.run([probe], capture_output=True, text=True, env=env).returncode == 0
+    assert login_log.read_text().count("login") == 2

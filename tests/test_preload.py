@@ -61,7 +61,7 @@ def test_matching_archive_is_loaded_once_and_removed(tmp_path):
 def test_checksum_mismatch_fails_and_keeps_the_archive(tmp_path):
     archive = os.urandom(10_000)
     result, data, _ = run_preload(tmp_path, archive, "0" * 64)
-    assert result.returncode != 0
+    assert result.returncode == 2
     assert "checksum mismatch" in result.stderr
     assert not (data / ".preload.done").exists()
     assert (data / "preload/images.tar").read_bytes() == archive
@@ -149,3 +149,23 @@ def test_first_boot_trims_data_partition_before_loading():
     assert pre[0].startswith("ExecStartPre=-")
     assert "test -e /mnt/data/.preload.done ||" in pre[0]
     assert "fstrim" in pre[0] and "/mnt/data" in pre[0]
+
+
+def test_unit_retries_the_load_but_not_a_checksum_mismatch(tmp_path):
+    """A clock step during the first load fails it once; the unit retries on the new clock."""
+    unit = (SCRIPT.parents[2] / "etc/systemd/system/emonos-preload.service").read_text()
+    line = next(l for l in unit.splitlines() if l.startswith("ExecStart=/bin/sh -c"))
+    command = line.split("'")[1]
+    state = tmp_path / "state"
+    fake = tmp_path / "emonos-preload"
+    fake.write_text(f'#!/bin/sh\necho x >> "{state}"\nexit "$(cat "{tmp_path}/codes" | sed -n "$(wc -l < "{state}")p")"\n')
+    fake.chmod(0o755)
+    def run(codes):
+        state.write_text("")
+        (tmp_path / "codes").write_text("\n".join(map(str, codes)) + "\n")
+        body = command.replace("/usr/libexec/emonos-preload", str(fake)).replace("sleep 5", "true")
+        result = subprocess.run(["sh", "-c", body], capture_output=True)
+        return result.returncode, len(state.read_text().split())
+    assert run([1, 0]) == (0, 2)
+    assert run([1, 1, 1]) == (1, 3)
+    assert run([2]) == (2, 1)
