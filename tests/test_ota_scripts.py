@@ -171,3 +171,29 @@ def test_install_check_blocks_uncommitted_trial(tmp_path, tracker, state, expect
     assert result.returncode == expected
     if expected:
         assert "pending commit" in result.stderr
+
+
+def test_enable_units_follows_the_shared_preset(tmp_path):
+    # Buildroot has no host systemctl, so common/app/enable-units.sh applies the
+    # preset the Debian build gives to `systemctl preset-all`.
+    import shutil
+    import subprocess
+    common = EXTERNAL.parent / "common"
+    shutil.copytree(common / "app/rootfs-overlay", tmp_path, dirs_exist_ok=True)
+    shutil.copytree(common / "rpi/rootfs-overlay", tmp_path, dirs_exist_ok=True)
+    subprocess.run([str(common / "app/enable-units.sh"), str(tmp_path)], check=True)
+    wants = tmp_path / "etc/systemd/system"
+    enabled = {
+        f"{link.parent.name}/{link.name}"
+        for link in wants.glob("*.wants/*") if link.is_symlink()
+    }
+    assert {
+        "multi-user.target.wants/emonos-app.service",
+        "multi-user.target.wants/emonos-tryboot.service",
+        "local-fs.target.wants/emonos-first-boot.service",
+        "local-fs.target.wants/mnt-data.mount",
+        "multi-user.target.wants/etc-ssh.mount",
+    } <= enabled
+    # Every link resolves to a real unit file.
+    assert all((link.parent / link.readlink()).is_file()
+               for link in wants.glob("*.wants/*") if link.is_symlink())

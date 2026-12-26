@@ -130,18 +130,15 @@ mkosi -C "$here" --architecture=$mkosi_arch --output-dir="$work" \
 cp "$root/usr/lib/emonos/packages.txt" "$images/packages.txt"
 
 # 2. Shared overlay and hooks, as Buildroot's post-build step applies them.
-cp -a --remove-destination "$common/app/rootfs-overlay/." \
-    "$board_overlay/." "$here/rootfs-overlay/." "$root/"
+overlays="$common/app/rootfs-overlay $board_overlay"
+# The Pi tryboot units (arm the trial at reboot, settle a fallen-back trial at
+# boot) are plain systemd and shell, shared with the Buildroot Pi board.
+[ "$board" != rpi4 ] || overlays="$overlays $common/rpi/rootfs-overlay"
+for overlay in $overlays "$here/rootfs-overlay"; do
+    cp -a --remove-destination "$overlay/." "$root/"
+done
 # fw_env.config is for U-Boot's environment; the Pi's tryboot boot has none.
 rm -f "$root/etc/fw_env.config"
-if test "$board" = rpi4; then
-    # The Buildroot Pi board's tryboot units (arm the trial at reboot, settle
-    # a fallen-back trial at boot) are plain systemd and shell, so share them.
-    tryboot=$here/../buildroot-external/board/raspberrypi/rpi4/rootfs-overlay
-    install -D -m 0755 "$tryboot/usr/libexec/emonos-tryboot" "$root/usr/libexec/emonos-tryboot"
-    install -D -m 0644 "$tryboot/etc/systemd/system/emonos-tryboot.service" "$root/etc/systemd/system/emonos-tryboot.service"
-    install -D -m 0644 "$tryboot/etc/systemd/system/rauc.service.d/tryboot.conf" "$root/etc/systemd/system/rauc.service.d/tryboot.conf"
-fi
 # prepare-target.sh reads the architecture from Buildroot's .config.
 case $board in
 x86-64-vm) printf '%s\n' 'BR2_x86_64=y' > "$work/br2.config" ;;
@@ -151,11 +148,9 @@ BR2_CONFIG=$work/br2.config "$common/ota/prepare-target.sh" "$root"
 # Host keys generated while installing openssh-server would be shared by every
 # device. Remove them; sshd-keygen creates per-device keys on first boot.
 rm -f "$root"/etc/ssh/ssh_host_*
-mkdir -p "$root/opt/emonos" "$root/mnt/boot"
-cp "$common/app/docker-compose.yml" "$common/app/images.lock" "$root/opt/emonos/"
-"$common/app/images-env.sh" "$common/app/images.lock" > "$root/opt/emonos/.env"
-# Enable units from the presets in rootfs-overlay (10-emonos.preset and
-# 99-emonos.preset): EmonOS's own, the ones Debian's 90-systemd.preset
+"$common/app/install-app.sh" "$root"
+# Enable units from the presets (10-emonos.preset is shared with Buildroot;
+# 20-debian.preset and 99-emonos.preset are Debian's): EmonOS's own, the ones Debian's 90-systemd.preset
 # chooses, and nothing else. mkosi already ran preset-all, but before the
 # overlay above added the EmonOS units and presets.
 systemctl --root="$root" preset-all
@@ -192,9 +187,7 @@ rpi4)
     # 4. System slot. Size is reported for #65; the limit matches the slot.
     mksquashfs "$root" "$images/rootfs.squashfs" -noappend -comp zstd \
         -xattrs-exclude '^system\.posix_acl' >/dev/null
-    test "$(wc -c < "$images/rootfs.squashfs")" -lt $((512 * 1024 * 1024))
-    cp "$images/rootfs.squashfs" "$images/system.img"
-    truncate -s 512M "$images/system.img"
+    "$common/image/make-slot-images.sh" "$images"
 
     # 5. The FAT images (control, boot A, boot B), built by the script the
     # Buildroot Pi board uses too. Each slot is self-contained and names its
@@ -209,7 +202,8 @@ rpi4)
         "$common/ota/bundle.sh" "$board"
     ;;
 x86-64-vm)
-    # 3. Kernel slot: kernel plus an initrd, because squashfs is a module here.
+    # 3. Kernel and system slots; the kernel slot has an initrd because
+    # squashfs is a module here.
     kdir=$work/kernel
     mkdir -p "$kdir"
     cp "$work/rootfs.vmlinuz" "$kdir/bzImage"
@@ -218,16 +212,9 @@ x86-64-vm)
     # (built before mkosi.postinst.chroot limits the modules) in /boot; the
     # kernel slot has its own copies.
     find "$root/boot" -mindepth 1 -delete
-    mksquashfs "$kdir" "$images/kernel.img" -noappend -comp gzip -b 131072 -all-root >/dev/null
-    test "$(wc -c < "$images/kernel.img")" -lt $((32 * 1024 * 1024))
-    truncate -s 32M "$images/kernel.img"
-
-    # 4. System slot.
     mksquashfs "$root" "$images/rootfs.squashfs" -noappend -comp zstd \
         -xattrs-exclude '^system\.posix_acl' >/dev/null
-    test "$(wc -c < "$images/rootfs.squashfs")" -lt $((512 * 1024 * 1024))
-    cp "$images/rootfs.squashfs" "$images/system.img"
-    truncate -s 512M "$images/system.img"
+    "$common/image/make-slot-images.sh" "$images" "$kdir"
 
     # 5. Signed RAUC bundle.
     HOST_DIR=/usr TARGET_DIR=$root BUILD_DIR=$work BINARIES_DIR=$images \
@@ -242,44 +229,18 @@ x86-64-vm)
         test echo serial terminfo
     sed -e 's|^\( *\)linux (hd0,gpt\([24]\))/bzImage .*|& panic=10\n\1initrd (hd0,gpt\2)/initrd|' \
         "$ext/board/pc/x86-64-vm/grub.cfg.in" > "$efi/grub.cfg"
-    grub-editenv "$efi/grubenv" create
-    grub-editenv "$efi/grubenv" set ORDER='A B' A_OK=1 B_OK=0 A_TRY=0 B_TRY=0
+    "$common/image/grub-env.sh" "$efi/grubenv"
     find "$work/efi-part/EFI" -depth -print0 | xargs -0 -r touch -h -d "@$SOURCE_DATE_EPOCH"
     ;;
 esac
 
-# 7. Data partition, with the locked application images preloaded as
-# common/app/preload-images.sh does for Buildroot.
-lock_file=$common/app/images.lock
-get() { sed -n "s/^$1=//p" "$lock_file"; }
-data=$work/data
-mkdir -p "$data/rauc" "$data/preload" "$data/docker" "$data/redis" \
-    "$data/emoncms/db" "$data/emoncms/phpfina" "$data/emoncms/phptimeseries"
-for slot in kernel.0 rootfs.0 kernel.1 rootfs.1; do
-    printf '[slot.%s]\nbundle.compatible=%s\nbundle.version=%s\nstatus=ok\n\n' \
-        "$slot" "$(cat "$root/usr/lib/emonos/compatible")" "$EMONOS_VERSION"
-done > "$data/rauc/central.raucs"
-set --
-for service in web db redis mqtt; do
-    source=$(get "$service.source")
-    tag=$(get "$service.local_tag")
-    test -n "$source" && test -n "$tag"
-    docker image rm "$source" >/dev/null 2>&1 || true
-    docker pull --platform "linux/$deb_arch" "$source" >/dev/null
-    docker tag "$source" "$tag"
-    set -- "$@" "$tag"
-done
-docker save -o "$data/preload/images.raw.tar" "$@"
-python3 "$common/app/canonicalize-docker-archive.py" \
-    "$data/preload/images.raw.tar" "$data/preload/images.tar" "$SOURCE_DATE_EPOCH"
-rm -f "$data/preload/images.raw.tar"
-sha256sum "$data/preload/images.tar" | awk '{print $1}' > "$data/preload/images.tar.sha256"
-find "$data" -depth -print0 | xargs -0 -r touch -h -d "@$SOURCE_DATE_EPOCH"
-truncate -s 6G "$images/data.ext4"
-E2FSPROGS_FAKE_TIME="$SOURCE_DATE_EPOCH" mkfs.ext4 -q -F -L emonos-data \
-    -U 8b3f7261-7995-4eac-b12e-8e7356827661 \
-    -E root_owner=0:0,hash_seed=8b3f7261-7995-4eac-b12e-8e7356827661,lazy_itable_init=0,lazy_journal_init=0 \
-    -d "$data" "$images/data.ext4"
+# 7. Data partition, with the locked application images preloaded, built by
+# the script the Buildroot build uses too.
+case $board in
+x86-64-vm) platform=linux/amd64 ;;
+rpi4) platform=linux/arm64 ;;
+esac
+PLATFORM=$platform "$common/image/make-data-image.sh" "$root" "$images/data.ext4" "$work/data"
 
 # 8. Disk image, using genimage.
 case $board in

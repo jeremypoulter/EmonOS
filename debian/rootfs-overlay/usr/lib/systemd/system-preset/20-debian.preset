@@ -1,0 +1,17 @@
+# Debian packages' units that EmonOS uses. EmonOS's own units are in the shared
+# 10-emonos.preset; 99-emonos.preset disables everything else, so a unit that a
+# Debian package ships stays off unless it is listed here or in Debian's
+# 90-systemd.preset. Presets are first match wins across files in name order,
+# so these lines also override 90-systemd.preset. build.sh applies them with
+# `systemctl preset-all`.
+
+enable docker.service
+enable docker.socket
+enable containerd.service
+enable ssh.service
+enable sshd-keygen.service
+enable fstrim.timer
+
+# 90-systemd.preset enables these; EmonOS has no system extensions.
+disable systemd-sysext.*
+disable systemd-confext.service
