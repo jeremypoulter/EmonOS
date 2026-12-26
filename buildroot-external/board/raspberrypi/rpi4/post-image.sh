@@ -28,8 +28,7 @@ for name in "${files[@]}"; do
 done
 "${COMMON_DIR}/image/rpi-boot-images.sh" "$payload" "${BOARD_DIR}/config.txt" "$BINARIES_DIR"
 
-sed "s/@PARTITION_TABLE_TYPE@/${PARTITION_TABLE_TYPE}/" "${COMMON_DIR}/genimage/rpi4-disk.cfg.in" \
-    > "${BINARIES_DIR}/genimage.cfg"
+"${COMMON_DIR}/genimage/render-rpi4-disk.sh" "${PARTITION_TABLE_TYPE}" > "${BINARIES_DIR}/genimage.cfg"
 "${COMMON_DIR}/genimage/prepare-images.sh" "$BOARD_DIR" -
 rm -rf "${GENIMAGE_TMP}"
 genimage \

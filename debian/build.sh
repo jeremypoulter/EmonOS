@@ -245,7 +245,7 @@ PLATFORM=$platform "$common/image/make-data-image.sh" "$root" "$images/data.ext4
 # 8. Disk image, using genimage.
 case $board in
 rpi4)
-    sed 's/@PARTITION_TABLE_TYPE@/gpt/' "$common/genimage/rpi4-disk.cfg.in" > "$work/genimage.cfg"
+    "$common/genimage/render-rpi4-disk.sh" gpt > "$work/genimage.cfg"
     genimage --rootpath "$(mktemp -d)" --tmppath "$work/genimage.tmp" \
         --inputpath "$images" --outputpath "$images" --config "$work/genimage.cfg"
     ;;

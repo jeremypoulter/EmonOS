@@ -54,7 +54,13 @@ def test_pi_uses_tryboot_not_uboot():
     assert "kernel=Image" in config and "dtparam=watchdog=on" in config
     assert not any("u-boot" in line for line in config)
     common = EXTERNAL.parent / "common"
-    layout = (common / "genimage/rpi4-disk.cfg.in").read_text()
+    import subprocess
+    render = common / "genimage/render-rpi4-disk.sh"
+    layout = subprocess.run([str(render), "gpt"], check=True, capture_output=True, text=True).stdout
+    # genimage rejects partition-type under gpt; a hybrid board needs it.
+    assert "partition-type =" not in layout and "gpt" in layout
+    hybrid = subprocess.run([str(render), "hybrid"], check=True, capture_output=True, text=True).stdout
+    assert hybrid.count("partition-type = 0xC") == 3 and '"hybrid"' in hybrid
     # Partition numbers in autoboot.txt: 1 boot-control, 2 slot A, 3 slot B.
     order = [m.group(1) for m in re.finditer(r"partition (\S+) \{", layout)]
     assert order == ["boot", "kernel-a", "kernel-b", "system-a", "system-b", "data"]
