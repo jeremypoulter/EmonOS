@@ -196,42 +196,10 @@ rpi4)
     cp "$images/rootfs.squashfs" "$images/system.img"
     truncate -s 512M "$images/system.img"
 
-    # 5. One FAT image per boot slot, plus the control partition that holds
-    # autoboot.txt. Each slot is self-contained and names its own root.
-    # (Docs/rpi-tryboot-ab.md).
-    for slot in a b; do
-        case $slot in
-        a) partuuid=8d3d53e3-6d49-4c38-8349-aff6859e82fd volid=454d4f41 ;;
-        b) partuuid=a3ec664e-32ce-4665-95ea-7ae90ce9aa20 volid=454d4f42 ;;
-        esac
-        slotdir=$work/boot-$slot
-        mkdir -p "$slotdir"
-        cp -a "$boot/." "$slotdir/"
-        cp "$here/rpi/config.txt" "$slotdir/config.txt"
-        # cgroup_enable: the Pi's device tree disables the memory controller,
-        # which Docker needs. panic=10 resets a hung trial so tryboot falls back.
-        printf '%s\n' "console=ttyS0,115200 earlycon=bcm2835aux,mmio32,0xfe215040 8250.nr_uarts=1 root=PARTUUID=$partuuid rootfstype=squashfs rootwait=30 ro panic=10 cgroup_enable=memory rauc.slot=$(echo $slot | tr a-z A-Z) systemd.condition-first-boot=true" \
-            > "$slotdir/cmdline.txt"
-        find "$slotdir" -depth -print0 | xargs -0 -r touch -h -d "@$SOURCE_DATE_EPOCH"
-        # 64 MiB: the firmware set is about half that. Fail rather than truncate.
-        test "$(du -sb "$slotdir" | cut -f1)" -lt $((56 * 1024 * 1024))
-        rm -f "$images/boot-$slot.vfat"
-        truncate -s 64M "$images/boot-$slot.vfat"
-        mkfs.vfat -F 32 -n "BOOT$(echo $slot | tr a-z A-Z)" -i "$volid" "$images/boot-$slot.vfat" >/dev/null
-        mcopy -s -p -m -i "$images/boot-$slot.vfat" "$slotdir"/* ::
-    done
-    ctl=$work/boot-control
-    mkdir -p "$ctl"
-    # Factory state: A is committed and no trial is pending.
-    printf '%s\n' '[all]' 'tryboot_a_b=1' 'boot_partition=2' '[tryboot]' 'boot_partition=2' > "$ctl/autoboot.txt"
-    # Slot B holds a copy of A until the first update; RAUC reports it bad, as
-    # the GRUB and U-Boot boot states do.
-    : > "$ctl/emonos-bad-B"
-    find "$ctl" -depth -print0 | xargs -0 -r touch -h -d "@$SOURCE_DATE_EPOCH"
-    rm -f "$images/control.vfat"
-    truncate -s 16M "$images/control.vfat"
-    mkfs.vfat -F 16 -n EMONCTL -i 454d4f43 "$images/control.vfat" >/dev/null
-    mcopy -s -p -m -i "$images/control.vfat" "$ctl"/* ::
+    # 5. The FAT images (control, boot A, boot B), built by the script the
+    # Buildroot Pi board uses too. Each slot is self-contained and names its
+    # own root (Docs/rpi-tryboot-ab.md).
+    HOST_DIR=/usr "$common/image/rpi-boot-images.sh" "$boot" "$here/rpi/config.txt" "$images"
 
     # 6. Signed RAUC bundle. Both boot slots are the same FAT image, so the
     # bundle carries slot A's and install-check's post-install hook names the
@@ -316,8 +284,9 @@ E2FSPROGS_FAKE_TIME="$SOURCE_DATE_EPOCH" mkfs.ext4 -q -F -L emonos-data \
 # 8. Disk image, using genimage.
 case $board in
 rpi4)
+    sed 's/@PARTITION_TABLE_TYPE@/gpt/' "$common/genimage/rpi4-disk.cfg.in" > "$work/genimage.cfg"
     genimage --rootpath "$(mktemp -d)" --tmppath "$work/genimage.tmp" \
-        --inputpath "$images" --outputpath "$images" --config "$here/rpi/genimage.cfg"
+        --inputpath "$images" --outputpath "$images" --config "$work/genimage.cfg"
     ;;
 x86-64-vm)
     # The shared genimage recipes, unchanged.

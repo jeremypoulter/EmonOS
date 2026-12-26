@@ -28,7 +28,7 @@ def test_early_kernel_failure_reboots_and_root_wait_is_bounded():
     kernel_policy = (external / "board/common/kernel-rauc.config").read_text()
     assert "CONFIG_PANIC_TIMEOUT=10" in kernel_policy
     assert "rootwait=30" in (external / "board/pc/x86-64-vm/grub.cfg.in").read_text()
-    post_image = (external / "board/raspberrypi/rpi4/post-image.sh").read_text()
+    post_image = (EXTERNAL.parent / "common/image/rpi-boot-images.sh").read_text()
     assert "rootwait=30" in post_image and "panic=10" in post_image
     assert "cgroup_enable=memory" in post_image
     pi_kernel = (external / "board/raspberrypi/rpi4/kernel-squashfs.config").read_text()
@@ -53,13 +53,17 @@ def test_pi_uses_tryboot_not_uboot():
     config = (board / "config.txt").read_text().splitlines()
     assert "kernel=Image" in config and "dtparam=watchdog=on" in config
     assert not any("u-boot" in line for line in config)
-    layout = (board / "genimage.cfg.in").read_text()
+    common = EXTERNAL.parent / "common"
+    layout = (common / "genimage/rpi4-disk.cfg.in").read_text()
     # Partition numbers in autoboot.txt: 1 boot-control, 2 slot A, 3 slot B.
     order = [m.group(1) for m in re.finditer(r"partition (\S+) \{", layout)]
     assert order == ["boot", "kernel-a", "kernel-b", "system-a", "system-b", "data"]
     assert "bootstate" not in layout
-    post_image = (board / "post-image.sh").read_text()
-    assert "boot_partition=2" in post_image and "tryboot_a_b=1" in post_image
+    boot_images = (common / "image/rpi-boot-images.sh").read_text()
+    assert "boot_partition=2" in boot_images and "tryboot_a_b=1" in boot_images
+    # Both builds assemble the boot partitions with the one shared script.
+    assert "image/rpi-boot-images.sh" in (board / "post-image.sh").read_text()
+    assert "image/rpi-boot-images.sh" in (EXTERNAL.parent / "debian/build.sh").read_text()
 
 
 @pytest.mark.parametrize("architecture,board,backend,compatible", [
