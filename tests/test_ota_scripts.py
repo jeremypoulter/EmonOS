@@ -37,6 +37,12 @@ def test_early_kernel_failure_reboots_and_root_wait_is_bounded():
     assert "rootwait ro" not in post_image
 
 
+def test_debian_pi_config_hands_watchdog_to_kernel():
+    # A hung trial slot only falls back if the firmware enables the watchdog.
+    config = (EXTERNAL.parent / "debian/rpi/config.txt").read_text().splitlines()
+    assert "dtparam=watchdog=on" in config
+
+
 def test_pi_uses_tryboot_not_uboot():
     external = EXTERNAL
     board = external / "board/raspberrypi/rpi4"
