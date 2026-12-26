@@ -54,7 +54,10 @@ for slot in A B; do
     test "$(du -sb "$dir" | cut -f1)" -lt $((56 * 1024 * 1024))
     rm -f "$out/boot-$lower.vfat"
     truncate -s 64M "$out/boot-$lower.vfat"
-    mkfs.vfat -F 32 -n "BOOT$slot" -i "$volid" "$out/boot-$lower.vfat" >/dev/null
+    # mkfs.vfat -n would stamp the label entry with the current time, which makes
+    # the image differ between builds; mlabel writes it without a timestamp.
+    mkfs.vfat -F 32 -i "$volid" "$out/boot-$lower.vfat" >/dev/null
+    mlabel -i "$out/boot-$lower.vfat" "::BOOT$slot"
     mcopy -s -p -m -i "$out/boot-$lower.vfat" "$dir"/* ::
 done
 
@@ -68,5 +71,6 @@ printf '%s\n' '[all]' 'tryboot_a_b=1' 'boot_partition=2' '[tryboot]' 'boot_parti
 find "$ctl" -depth -print0 | xargs -0 -r touch -h -d "@$SOURCE_DATE_EPOCH"
 rm -f "$out/control.vfat"
 truncate -s 16M "$out/control.vfat"
-mkfs.vfat -F 16 -n EMONCTL -i 454d4f43 "$out/control.vfat" >/dev/null
+mkfs.vfat -F 16 -i 454d4f43 "$out/control.vfat" >/dev/null
+mlabel -i "$out/control.vfat" ::EMONCTL
 mcopy -s -p -m -i "$out/control.vfat" "$ctl"/* ::
