@@ -41,7 +41,7 @@ unpacked in `/docker` on the data image, plus `.preload.done` and
   classic overlay2 store. `daemon.json` on the device pins the same store.
   The bundle's major.minor must equal the Docker in the image
   (`TARGET_DOCKER_VERSION`, from Buildroot's `docker-engine-<ver>` build
-  directory or Debian's `docker-ce` package).
+  directory or Debian's recorded `docker-ce` version).
 - `normalize-docker-store.py` makes the result reproducible: it deletes daemon
   state (engine ID, BoltDB files, build cache, network state), renames each
   layer after its chain ID and rewrites the links, and fixes timestamps.
