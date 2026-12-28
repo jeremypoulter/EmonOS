@@ -118,6 +118,30 @@ checking that the compact image fits. Override only if the system's minimum
 runtime partition layout has deliberately changed, with
 `EMONOS_MIN_CARD_BYTES`.
 
+### First-boot time and card speed
+
+On the first boot after flashing, EmonOS loads its application container images
+once (`emonos-preload`). This is bound by how fast the card writes many small
+files, not by the Pi. Before it starts, EmonOS waits up to 60 s for the clock
+to be set from the network (a Pi has no clock of its own) and trims the data
+partition's free space.
+
+Measured on a Pi 4 with a SanDisk 16 GB card ("SA16G", 8.8 MB/s sequential
+write when worn, 27 MB/s freshly trimmed), wired Ethernet, from power-on to a
+committed health check, on a fresh flash:
+
+| Build | Time to healthy app |
+| --- | --- |
+| Buildroot | 5.5 to 7 min (a clock step mid-load costs about 100 s more) |
+| Debian | 5.3 to 5.4 min |
+
+A card that has been written full many times (a reused emonSD card) can take
+longer: 701 s for the load alone was measured on a card with weeks of use,
+before the first-boot trim. Use a new or recently erased card from a known
+brand (A1 or A2 rated is recommended) and expect the first boot to take
+several minutes. Nothing needs doing during that time: the Pi does not
+reboot, and later boots take well under a minute.
+
 ## 4. Console, status and SSH
 
 The Pi serial console is 115200 8N1. Prefer the stable USB-port path, not a

@@ -144,11 +144,23 @@ def test_first_boot_trims_data_partition_before_loading():
     """The preload unit trims /mnt/data only on a factory first boot, and never fails on it."""
     unit = (Path(__file__).parents[1]
             / "common/app/rootfs-overlay/etc/systemd/system/emonos-preload.service").read_text()
-    pre = [line for line in unit.splitlines() if line.startswith("ExecStartPre=")]
+    pre = [line for line in unit.splitlines()
+           if line.startswith("ExecStartPre=") and "fstrim" in line]
     assert len(pre) == 1
     assert pre[0].startswith("ExecStartPre=-")
     assert "test -e /mnt/data/.preload.done ||" in pre[0]
-    assert "fstrim" in pre[0] and "/mnt/data" in pre[0]
+    assert "/mnt/data" in pre[0]
+
+
+def test_first_boot_waits_for_the_clock_before_loading():
+    """The load starts after the first clock step, on a factory first boot only (#97)."""
+    unit = (SCRIPT.parents[2] / "etc/systemd/system/emonos-preload.service").read_text()
+    pre = [line for line in unit.splitlines()
+           if line.startswith("ExecStartPre=") and "emonos-wait-time-sync" in line]
+    assert len(pre) == 1
+    assert not pre[0].startswith("ExecStartPre=-")  # the helper itself always exits 0
+    assert "test -e /mnt/data/.preload.done ||" in pre[0]
+    assert (SCRIPT.parent / "emonos-wait-time-sync").stat().st_mode & 0o111
 
 
 def test_unit_retries_the_load_but_not_a_checksum_mismatch(tmp_path):

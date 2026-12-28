@@ -1,0 +1,34 @@
+#!/bin/sh
+# Wait, bounded, for systemd-timesyncd to step the clock for the first time.
+#
+# A Pi has no RTC: it boots at the image's build date and timesyncd steps the
+# clock by weeks once NTP answers. If that happens in the middle of the
+# one-time `docker load`, containerd expires the lease of the in-flight ingest
+# and the load fails and has to be retried (about 100 s lost, #97). Loading
+# after the step avoids the wasted attempt. The wait is bounded so a device
+# with no network, or no NTP, still preloads (the retry in emonos-preload.service
+# remains the safety net).
+#
+# Usage: emonos-wait-time-sync [seconds]   (default 60; always exits 0)
+set -u
+
+limit=${1:-60}
+stamp=${EMONOS_TIMESYNC_STAMP:-/run/systemd/timesync/synchronized}
+
+# Not a timesyncd system (no unit, or another NTP client): nothing to wait for.
+if [ -z "${EMONOS_TIMESYNC_STAMP:-}" ] && \
+    ! systemctl cat systemd-timesyncd.service >/dev/null 2>&1; then
+    exit 0
+fi
+
+waited=0
+while [ ! -e "$stamp" ]; do
+    if [ "$waited" -ge "$limit" ]; then
+        echo "emonos-wait-time-sync: clock not synchronised after ${limit}s, continuing" >&2
+        exit 0
+    fi
+    sleep 1
+    waited=$((waited + 1))
+done
+echo "emonos-wait-time-sync: clock synchronised after ${waited}s"
+exit 0

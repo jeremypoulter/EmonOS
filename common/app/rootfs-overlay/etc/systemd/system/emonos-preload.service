@@ -13,6 +13,9 @@ Type=oneshot
 # itself took 2.6 s (#97). '-' ignores a card or adapter without discard.
 # fstrim is found on PATH: Buildroot installs it in /usr/bin, Debian in /usr/sbin.
 ExecStartPre=-/bin/sh -c 'test -e /mnt/data/.preload.done || fstrim -v /mnt/data'
+# Wait (bounded) for the first clock step before loading, so it does not
+# happen mid-load; see emonos-wait-time-sync. Factory first boot only.
+ExecStartPre=/bin/sh -c 'test -e /mnt/data/.preload.done || /usr/libexec/emonos-wait-time-sync 60'
 # The load is retried (three attempts, not on a checksum mismatch, which exits
 # 2). On a Pi without an RTC, systemd-timesyncd steps the clock by weeks in the
 # middle of the first load; containerd then expires the lease of the in-flight
