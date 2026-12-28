@@ -81,7 +81,10 @@ def test_rauc_bundle_payloads(target_name: str, repo_root: Path, tmp_path: Path)
             [rauc, "--no-verify", "info", "--output-format=json", str(bundle)], text=True,
         ))
         assert info["compatible"] == TARGET_COMPATIBLE[target_name]
-        assert {image["slot-class"] for image in info["images"]} == {"kernel", "rootfs"}
+        # rauc's JSON shape varies by version: either {"slot-class": ...} entries
+        # or single-key objects named for the slot class.
+        classes = {image.get("slot-class") or next(iter(image)) for image in info["images"]}
+        assert classes == {"kernel", "rootfs"}, info["images"]
         return
     result = subprocess.check_output(
         [rauc, f"--keyring={keyring}", "info", "--output-format=json", str(bundle)],
