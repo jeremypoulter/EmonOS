@@ -38,7 +38,7 @@ for t in T:
         libc = sorted(p.name for p in (root / "usr/lib").glob("libc.so.*")) + sorted(p.name for p in (root/"usr/lib").glob("libc-*.so"))
         d["glibc"] = strings_ver(t, ["usr/lib/libc.so.6"], r"GNU C Library [^\n]*?version ([0-9]+\.[0-9]+)")
         d["busybox"] = strings_ver(t, ["usr/bin/busybox", "bin/busybox"], r"BusyBox v([0-9]+\.[0-9]+\.[0-9]+)")
-        d["dockerd"] = strings_ver(t, ["usr/bin/dockerd"], r"([0-9]+\.[0-9]+\.[0-9]+)-?[a-z0-9.]*\s*$|docker/([0-9]+\.[0-9]+\.[0-9]+)") 
+        d["dockerd"] = strings_ver(t, ["usr/bin/dockerd"], r"([0-9]+\.[0-9]+\.[0-9]+)-?[a-z0-9.]*\s*$|docker/([0-9]+\.[0-9]+\.[0-9]+)")
         d["containerd"] = strings_ver(t, ["usr/bin/containerd"], r"containerd(?:\.io)?\s+v?([0-9]+\.[0-9]+\.[0-9]+)")
         d["runc"] = strings_ver(t, ["usr/bin/runc"], r"runc version ([0-9]+\.[0-9]+\.[0-9]+)")
         d["rauc"] = strings_ver(t, ["usr/bin/rauc"], r"rauc[ -]v?([0-9]+\.[0-9]+(?:\.[0-9]+)?)")
