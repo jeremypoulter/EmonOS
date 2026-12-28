@@ -8,13 +8,20 @@ on:
   # OEM organisation, see ci/admin/README.md).
   merge_group:
   workflow_dispatch:
+  # A daily run of main on its own, so a flaky test shows up without waiting
+  # for a push (#67: the 10-green-runs bar counts scheduled re-runs).
+  schedule:
+    - cron: '23 3 * * *'
 
 permissions:
   contents: read
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  # Never cancel a run on main: Renovate automerges push in quick succession,
+  # and a cancelled run is neither green nor red, so it cannot count towards
+  # the 10 consecutive green runs required by #67. Superseded PR runs still cancel.
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
   lint:
