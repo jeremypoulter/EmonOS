@@ -94,6 +94,7 @@ cleanup() {
         chown "$EMONOS_OWNER" "$image" "$stage" 2>/dev/null || true
     fi
 }
+# shellcheck disable=SC2154 # status is set inside the trap's own command string.
 trap 'status=$?; trap - EXIT; cleanup; exit "$status"' EXIT
 if [ "$preload" = store ]; then
     mount -t tmpfs -o "size=${EMONOS_STAGE_SIZE:-6g},mode=0755" tmpfs "$stage"
