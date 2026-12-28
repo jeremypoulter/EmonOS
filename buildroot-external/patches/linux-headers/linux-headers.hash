@@ -1,7 +1,7 @@
 # Hash for the kernel headers tarball. Buildroot 2026.11 no longer ships a
-# hash for 6.12.47, and the headers package needs its own file (it does not
+# hash for 6.12.123, and the headers package needs its own file (it does not
 # read linux/linux.hash). Same tarball as the x86-64-vm kernel, see
 # ../linux/linux.hash.
-sha256  e82fe40871743048226987bd349ef107168b15aab90140e872ca4ed470922e25  linux-6.12.47.tar.xz
+sha256  392e4f76ff9c70efabf4dc6d35ed340934b8b8c58e1c02fe8e19c53d842d37d5  linux-6.12.123.tar.xz
 # rpi4: same raspberrypi/linux tarball as ../linux/linux.hash
 sha256  c7680ca3790fc45a1481af2b4abe06131fc3d2e4b287b2e9508fd987863d34e6  linux-73f9ff1d14b6117a23b9e089aa1481598ac8eb66.tar.gz
