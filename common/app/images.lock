@@ -1,7 +1,7 @@
 # Source provenance and target-local names for the EmonOS PoC image set.
 # The source index digest selects the right child manifest on each architecture.
 # docker save/load does not retain source RepoDigests, so Compose uses local_tag.
-web.source=ghcr.io/jeremypoulter/emoncms@sha256:2686f3c0631ecc2e9951a69a6b601beb53547688c03f5013e388f57b786fd099
+web.source=ghcr.io/jeremypoulter/emoncms:latest@sha256:b133756036dd76d7ad3f1579bb157f81a2fde0246c99bcfa969d93fbc8946e3c
 web.local_tag=emonos-preload/web:20260924
 db.source=mariadb:12.3-noble@sha256:b34e1f2b9d369e43e98f3345357ad009bbbe05ccba97c83f1ee616b6f614d021
 db.local_tag=emonos-preload/db:20260924
