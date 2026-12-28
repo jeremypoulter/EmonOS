@@ -72,19 +72,27 @@ def test_rauc_bundle_payloads(target_name: str, repo_root: Path, tmp_path: Path)
     rauc = host_rauc(output)
     keyring = output / "target/etc/rauc/keyring.pem"
     version_file = output / "target/usr/lib/emonos/version"
-    # Without the target tree there is no keyring to verify against, so only
-    # the payload contents are checked.
-    trust = [f"--keyring={keyring}"] if keyring.is_file() else ["--no-verify"]
     assert bundle.is_file(), f"build the WP5 {target_name} image first"
+    if not keyring.is_file():
+        # A downloaded Pi artifact has no target tree, hence no keyring: rauc
+        # extract cannot run (only `info` accepts --no-verify), so check the
+        # manifest only.
+        info = json.loads(subprocess.check_output(
+            [rauc, "--no-verify", "info", "--output-format=json", str(bundle)], text=True,
+        ))
+        assert info["compatible"] == TARGET_COMPATIBLE[target_name]
+        assert {image["slot-class"] for image in info["images"]} == {"kernel", "rootfs"}
+        return
     result = subprocess.check_output(
-        [rauc, *trust, "info", "--output-format=json", str(bundle)], text=True,
+        [rauc, f"--keyring={keyring}", "info", "--output-format=json", str(bundle)],
+        text=True,
     )
     info = json.loads(result)
     assert info["compatible"] == TARGET_COMPATIBLE[target_name]
     if version_file.is_file():
         assert info["version"] == version_file.read_text().strip()
     subprocess.run(
-        [rauc, *trust, "extract", str(bundle), str(tmp_path / "payload")],
+        [rauc, f"--keyring={keyring}", "extract", str(bundle), str(tmp_path / "payload")],
         check=True,
     )
     payload = tmp_path / "payload"
@@ -92,6 +100,8 @@ def test_rauc_bundle_payloads(target_name: str, repo_root: Path, tmp_path: Path)
         "kernel.img", "rootfs.img", "manifest.raucm", "install-check",
     }
     for source, packaged in (("kernel.img", "kernel.img"), ("system.img", "rootfs.img")):
+        if not (images / source).is_file():
+            continue  # e.g. Debian artifacts ship rootfs.squashfs, not system.img
         with (images / source).open("rb") as original, (payload / packaged).open("rb") as copied:
             assert hashlib.file_digest(original, "sha256").digest() == hashlib.file_digest(
                 copied, "sha256"
