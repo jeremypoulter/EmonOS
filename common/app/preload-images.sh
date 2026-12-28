@@ -24,7 +24,7 @@ fi
 
 # The Docker the image ships, from Buildroot's package build directory: the
 # unpacked image store has to be built by the same Docker series.
-docker_build=$(ls -d "$BUILD_DIR"/docker-engine-* 2>/dev/null | head -n 1)
+docker_build=$(find "$BUILD_DIR" -maxdepth 1 -type d -name 'docker-engine-*' | sort | head -n 1)
 test -n "$docker_build" || { echo "docker-engine is not built" >&2; exit 1; }
 TARGET_DOCKER_VERSION=${docker_build##*/docker-engine-}
 export TARGET_DOCKER_VERSION

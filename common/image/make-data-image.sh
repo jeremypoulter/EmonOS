@@ -94,7 +94,7 @@ cleanup() {
         chown "$EMONOS_OWNER" "$image" "$stage" 2>/dev/null || true
     fi
 }
-trap 'status=$?; trap - EXIT; cleanup; exit $status' EXIT
+trap 'status=$?; trap - EXIT; cleanup; exit "$status"' EXIT
 if [ "$preload" = store ]; then
     mount -t tmpfs -o "size=${EMONOS_STAGE_SIZE:-6g},mode=0755" tmpfs "$stage"
 fi

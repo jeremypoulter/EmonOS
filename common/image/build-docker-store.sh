@@ -71,7 +71,7 @@ trap cleanup EXIT
 rm -rf "$root"
 mkdir -p "$root" "$state/run"
 export PATH="$engine:$PATH"
-export DOCKER_HOST=unix://$state/docker.sock
+export DOCKER_HOST="unix://$state/docker.sock"
 # The classic overlay2 store, not the containerd image store that new Docker
 # 29 installs default to. No bridge or iptables: nothing runs.
 dockerd --data-root "$root" --exec-root "$state/run" --pidfile "$state/dockerd.pid" \
