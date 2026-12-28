@@ -6,7 +6,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).parents[1]
 CMDLINE = ROOT / "common/app/rootfs-overlay/usr/libexec/emonos-cmdline"
-TRYBOOT = ROOT / "buildroot-external/board/raspberrypi/rpi4/rootfs-overlay/usr/libexec/emonos-tryboot"
+TRYBOOT = ROOT / "common/rpi/rootfs-overlay/usr/libexec/emonos-tryboot"
 BACKEND = ROOT / "common/ota/rauc-tryboot-backend"
 FACTORY = "[all]\ntryboot_a_b=1\nboot_partition=2\n[tryboot]\nboot_partition=2\n"
 BASE = "console=ttyS0 ro panic=10 systemd.condition-first-boot=true"

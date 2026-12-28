@@ -1,0 +1,30 @@
+name: Check disk space for the build
+description: >
+  Remove the SDKs a hosted runner ships with and fail early if the clean build
+  would not fit. Shared by build-buildroot.yml and build-debian.yml.
+inputs:
+  gib:
+    description: GiB that must be free
+    required: true
+  label:
+    description: Variant and target, for the error message
+    required: true
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        GIB: ${{ inputs.gib }}
+        LABEL: ${{ inputs.label }}
+      run: |
+        # This is an ephemeral GitHub-hosted runner; the SDKs are not needed.
+        # Keep setup-python's toolcache intact.
+        sudo rm -rf -- /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup
+        df -h . "$RUNNER_TEMP" /var/lib/docker
+        required=$((GIB * 1024 * 1024 * 1024))
+        available=$(df --output=avail -B1 . | tail -1)
+        if test "$available" -lt "$required"; then
+          echo "EmonOS needs at least $GIB GiB free for a clean $LABEL build;" \
+            "only $((available / 1024 / 1024 / 1024)) GiB is available." >&2
+          exit 1
+        fi

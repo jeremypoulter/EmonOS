@@ -19,7 +19,7 @@ Plan for the Debian image on Raspberry Pi 4, stacked on the tryboot design
    64 MiB each: firmware, kernel, DTBs, overlays, initrd, `config.txt` and a
    `cmdline.txt` naming the slot and its root `PARTUUID`), `system-a`/`system-b`
    (512 MiB squashfs) and `data` (6 GiB ext4 with the preloaded containers).
-   The factory `autoboot.txt` commits slot A. The recipe is `debian/rpi/genimage.cfg`.
+   The factory `autoboot.txt` commits slot A. The recipe is `common/genimage/rpi4-disk.cfg.in` (shared with the Buildroot Pi board).
    Output: `emonos-rpi4.img`. Known gap for the bench: the memory cgroup
    arguments in `cmdline.txt` are untested.
 3. **RAUC wiring (done).** `bootloader=custom` with

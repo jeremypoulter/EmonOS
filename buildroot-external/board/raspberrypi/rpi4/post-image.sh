@@ -3,6 +3,8 @@ set -euo pipefail
 umask 022
 
 BOARD_DIR=$(dirname "$0")
+# meta holds KEY=VALUE lines, not all of them shell-safe: read only the key needed.
+PARTITION_TABLE_TYPE=$(sed -n 's/^PARTITION_TABLE_TYPE=//p' "${BOARD_DIR}/meta")
 COMMON_DIR=$(CDPATH='' cd -- "${BOARD_DIR}/../../../../common" && pwd)
 GENIMAGE_TMP="${BUILD_DIR}/genimage.tmp"
 ROOTPATH_TMP=$(mktemp -d)
@@ -11,49 +13,22 @@ trap 'rm -rf "$ROOTPATH_TMP"' EXIT
 files=("bcm2711-rpi-4-b.dtb" "Image")
 for file in "${BINARIES_DIR}"/rpi-firmware/*; do
     name=$(basename "$file")
-    # Each boot partition gets its own cmdline.txt, generated below.
-    [ "$name" = cmdline.txt ] && continue
+    # config.txt and each slot's cmdline.txt come from the shared boot script.
+    [ "$name" = cmdline.txt ] || [ "$name" = config.txt ] && continue
     cp -aT "$file" "${BINARIES_DIR}/${name}"
     files+=("${name}")
 done
 
-# Firmware package install stamps do not track changes to the board config.
-# Refresh it on every image assembly, after copying the firmware payload.
-cp "${BOARD_DIR}/config.txt" "${BINARIES_DIR}/config.txt"
-
-# Pi 4 and 5 A/B uses the firmware's tryboot support (autoboot.txt), so there is
-# no U-Boot. Partition 1 holds only autoboot.txt; partitions 2 and 3 are the
-# self-contained A and B boot slots. Factory state: A committed, no trial.
-printf '[all]\ntryboot_a_b=1\nboot_partition=2\n[tryboot]\nboot_partition=2\n' \
-    > "${BINARIES_DIR}/autoboot.txt"
-# Slot B holds a copy of A until the first update; RAUC reports it bad, as the
-# GRUB boot state does on x86 and as the Debian Pi image does.
-: > "${BINARIES_DIR}/emonos-bad-B"
-# The firmware keeps the DTB's hard-coded cgroup_disable=memory when it merges
-# cmdline.txt, so cgroup_enable=memory is needed for Docker memory limits.
-# panic=10, the kernel hang-to-panic options and the watchdog (config.txt) return
-# a failed trial slot to the committed one. systemd.condition-first-boot is
-# dropped once emonos-persist records the machine ID in the slot.
-base_cmdline='console=ttyS0,115200 earlycon=bcm2835aux,mmio32,0xfe215040 8250.nr_uarts=1 rootfstype=squashfs rootwait=30 ro panic=10 cgroup_enable=memory systemd.condition-first-boot=true'
-for slot in A B; do
-    lower=$(printf '%s' "$slot" | tr AB ab)
-    printf '%s\n' "$base_cmdline" > "${BINARIES_DIR}/cmdline-${lower}.txt"
-    "${COMMON_DIR}/app/rootfs-overlay/usr/libexec/emonos-cmdline" \
-        "${BINARIES_DIR}/cmdline-${lower}.txt" --slot "$slot"
-done
-
+# The boot payload is the firmware, kernel and device tree; the shared script
+# adds config.txt, each slot's cmdline.txt and the tryboot control partition.
+payload=$(mktemp -d)
+trap 'rm -rf "$ROOTPATH_TMP" "$payload"' EXIT
 for name in "${files[@]}"; do
-    find "${BINARIES_DIR}/${name}" -depth -print0 |
-        xargs -0 -r touch -h -d "@$SOURCE_DATE_EPOCH"
+    cp -a "${BINARIES_DIR}/${name}" "$payload/"
 done
+"${COMMON_DIR}/image/rpi-boot-images.sh" "$payload" "${BOARD_DIR}/config.txt" "$BINARIES_DIR"
 
-while IFS= read -r line; do
-    if [ "$line" = "#BOOT_FILES#" ]; then
-        printf '\t\t\t"%s",\n' "${files[@]}"
-    else
-        printf '%s\n' "$line"
-    fi
-done < "${BOARD_DIR}/genimage.cfg.in" > "${BINARIES_DIR}/genimage.cfg"
+"${COMMON_DIR}/genimage/render-rpi4-disk.sh" "${PARTITION_TABLE_TYPE}" > "${BINARIES_DIR}/genimage.cfg"
 "${COMMON_DIR}/genimage/prepare-images.sh" "$BOARD_DIR" -
 rm -rf "${GENIMAGE_TMP}"
 genimage \

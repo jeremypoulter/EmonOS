@@ -41,20 +41,10 @@ jobs:
           submodules: true
 
       - name: Check disk space for the build
-        run: |
-          # This is an ephemeral GitHub-hosted runner. None of these SDKs are
-          # needed for the build; keep setup-python's toolcache intact.
-          sudo rm -rf -- /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup
-          df -h . "$RUNNER_TEMP" /var/lib/docker
-          # One target's output is about 28 GiB; the builder image, download
-          # cache and ccache add several GiB more. Fail before any build work.
-          required=$((40 * 1024 * 1024 * 1024))
-          available=$(df --output=avail -B1 . | tail -1)
-          if test "$available" -lt "$required"; then
-            echo "EmonOS needs at least 40 GiB free for a clean buildroot $TARGET build;" \
-              "only $((available / 1024 / 1024 / 1024)) GiB is available." >&2
-            exit 1
-          fi
+        uses: ./.github/actions/check-disk-space
+        with:
+          gib: 40
+          label: buildroot ${{ inputs.target }}
 
       - name: Create ephemeral PoC signing credentials
         run: make rauc_dev_keys
@@ -127,28 +117,7 @@ jobs:
 
       - name: Record build evidence
         if: always()
-        run: |
-          mkdir -p ci-artifacts
-          image="$BUILD_DIR/images/emonos-$TARGET.img"
-          if test -f "$image"; then
-            sha256sum "$image" > ci-artifacts/image.sha256
-            sfdisk -d "$image" > ci-artifacts/partitions.sfdisk
-          fi
-          if test -f "$BUILD_DIR/.config"; then
-            cp "$BUILD_DIR/.config" ci-artifacts/buildroot.config
-          fi
-          if test -f image-reproducibility.txt; then
-            cp image-reproducibility.txt ci-artifacts/image-reproducibility.txt
-          fi
-          bundle="$BUILD_DIR/images/emonos-$TARGET.raucb"
-          if test -f "$bundle"; then
-            sha256sum "$bundle" > ci-artifacts/bundle.sha256
-            if command -v rauc > /dev/null; then rauc_bin=$(command -v rauc); else rauc_bin="$BUILD_DIR/host/bin/rauc"; fi
-            if test -x "$rauc_bin"; then
-              "$rauc_bin" --keyring="$BUILD_DIR/target/etc/rauc/keyring.pem" \
-                info --output-format=json "$bundle" > ci-artifacts/bundle-info.json || true
-            fi
-          fi
+        run: ci/record-build-evidence.sh "$TARGET" "$BUILD_DIR" ci-artifacts
 
       # ---- A/B update fixtures (x86 only) --------------------------------
       - name: Build x86 A/B update fixtures

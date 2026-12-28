@@ -1,0 +1,12 @@
+# EmonOS's own units and mounts, enabled in every build.
+# Debian applies this with `systemctl preset-all`; the Buildroot build, which
+# has no systemctl on the host, applies it with common/app/enable-units.sh.
+# Only plain `enable <name>` lines are read by that script. emonos-tryboot
+# exists on the Pi only; a glob that matches no unit file is ignored.
+enable emonos-*.service
+enable mnt-data.mount
+enable mnt-boot.mount
+enable var.mount
+enable var-lib-docker.mount
+enable var-lib-containerd.mount
+enable etc-ssh.mount

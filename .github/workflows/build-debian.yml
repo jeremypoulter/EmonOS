@@ -41,21 +41,10 @@ jobs:
           submodules: true
 
       - name: Check disk space for the build
-        run: |
-          # This is an ephemeral GitHub-hosted runner; the SDKs are not needed.
-          sudo rm -rf -- /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup
-          df -h . "$RUNNER_TEMP" /var/lib/docker
-          # Both images carry a 6 GiB data disk with the preloaded containers; the Pi has
-          # smaller slots.
-          gib=40
-          if test "$TARGET" = rpi4; then gib=25; fi
-          required=$((gib * 1024 * 1024 * 1024))
-          available=$(df --output=avail -B1 . | tail -1)
-          if test "$available" -lt "$required"; then
-            echo "EmonOS needs at least $gib GiB free for a clean debian $TARGET build;" \
-              "only $((available / 1024 / 1024 / 1024)) GiB is available." >&2
-            exit 1
-          fi
+        uses: ./.github/actions/check-disk-space
+        with:
+          gib: ${{ inputs.target == 'rpi4' && 25 || 40 }}
+          label: debian ${{ inputs.target }}
 
       - name: Create ephemeral PoC signing credentials
         run: make rauc_dev_keys
@@ -92,17 +81,7 @@ jobs:
 
       - name: Record build evidence
         if: always()
-        run: |
-          mkdir -p ci-artifacts
-          image="$BUILD_DIR/images/emonos-$TARGET.img"
-          if test -f "$image"; then
-            sha256sum "$image" > ci-artifacts/image.sha256
-            sfdisk -d "$image" > ci-artifacts/partitions.sfdisk
-          fi
-          bundle="$BUILD_DIR/images/emonos-$TARGET.raucb"
-          if test -f "$bundle"; then
-            sha256sum "$bundle" > ci-artifacts/bundle.sha256
-          fi
+        run: ci/record-build-evidence.sh "$TARGET" "$BUILD_DIR" ci-artifacts
 
       - name: Build A/B update fixtures
         if: inputs.fixtures

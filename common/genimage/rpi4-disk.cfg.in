@@ -1,26 +1,37 @@
-# Disk layout for the Pi 4 tryboot A/B scheme (Docs/rpi-tryboot-ab.md):
+# Disk layout for the Pi 4/5 tryboot A/B scheme (Docs/rpi-tryboot-ab.md):
 # 1 control (autoboot.txt), 2 boot-A, 3 boot-B, 4 system-A, 5 system-B, 6 data.
 # The partition numbers are the ones autoboot.txt names, so keep this order.
+# common/image/rpi-boot-images.sh builds the three FAT images; the system and
+# data partitions use the same UUIDs and sizes as partitions-os.cfg.in.
+#
+# This is a template: common/genimage/render-rpi4-disk.sh fills in the table
+# type, which is gpt for the Pi 4/5. A board that needs a hybrid table (older
+# Pis booting through U-Boot) sets it in its board meta file; the MBR type
+# placeholder lines then become an MBR type of 0xC, and are removed for gpt,
+# where genimage rejects them.
 image emonos-rpi4.img {
     hdimage {
-        partition-table-type = "gpt"
+        partition-table-type = "@PARTITION_TABLE_TYPE@"
         disk-uuid = "ef56caa8-363d-45f4-85cf-c0485e6dd54e"
     }
 
     partition boot {
         image = "control.vfat"
+        @MBR_TYPE@
         partition-type-uuid = F
         partition-uuid = "99d4e32b-482f-49bf-9ea2-3d44803a762c"
     }
 
     partition kernel-a {
         image = "boot-a.vfat"
+        @MBR_TYPE@
         partition-type-uuid = F
         partition-uuid = 26700fc6-b0bc-4ccf-9837-ea1a4cba3e65
     }
 
     partition kernel-b {
         image = "boot-b.vfat"
+        @MBR_TYPE@
         partition-type-uuid = F
         partition-uuid = fc02a4f0-5350-406f-93a2-56cbed636b5f
     }
