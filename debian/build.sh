@@ -240,6 +240,9 @@ case $board in
 x86-64-vm) platform=linux/amd64 ;;
 rpi4) platform=linux/arm64 ;;
 esac
+# The unpacked image store must come from the Docker series the image ships.
+TARGET_DOCKER_VERSION=$(dpkg-query --admindir "$root/var/lib/dpkg" -W -f='${Version}' docker-ce)
+export TARGET_DOCKER_VERSION
 PLATFORM=$platform "$common/image/make-data-image.sh" "$root" "$images/data.ext4" "$work/data"
 
 # 8. Disk image, using genimage.

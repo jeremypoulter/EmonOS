@@ -1,7 +1,13 @@
 {
-  "dns": ["10.0.2.3"],
+  "dns": [
+    "10.0.2.3"
+  ],
   "log-opts": {
     "max-size": "10m",
     "max-file": "3"
+  },
+  "storage-driver": "overlay2",
+  "features": {
+    "containerd-snapshotter": false
   }
 }

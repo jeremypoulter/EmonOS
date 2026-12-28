@@ -1,0 +1,8 @@
+# The Docker engine that builds the factory image store at build time
+# (build-docker-store.sh). Its major.minor must match the Docker in the image:
+# the store is the engine's own on-disk format. Keep the version and hashes in
+# step with the ARGs in ci/builder/Dockerfile and ci/builder/debian.Dockerfile
+# (tests/test_docker_store.py checks this).
+version=29.10.2
+sha256.x86_64=6813af07af22b513006ef8c5a06ce9de8e19342274fdd300999ebd11ef5501d9
+sha256.aarch64=99b00c61e432feedd1c723fb95c9d8b639e7d46948d527346764f467611d205f

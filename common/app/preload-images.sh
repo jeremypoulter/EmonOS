@@ -22,6 +22,13 @@ else
 fi
 
 
+# The Docker the image ships, from Buildroot's package build directory: the
+# unpacked image store has to be built by the same Docker series.
+docker_build=$(ls -d "$BUILD_DIR"/docker-engine-* 2>/dev/null | head -n 1)
+test -n "$docker_build" || { echo "docker-engine is not built" >&2; exit 1; }
+TARGET_DOCKER_VERSION=${docker_build##*/docker-engine-}
+export TARGET_DOCKER_VERSION
+
 "$external_dir/app/install-app.sh" "$target_dir"
 # Buildroot has no systemctl on the host: enable the units from the shared preset.
 "$external_dir/app/enable-units.sh" "$target_dir"
