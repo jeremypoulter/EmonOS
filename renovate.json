@@ -6,7 +6,7 @@
   "rebaseWhen": "behind-base-branch",
   "labels": ["area:deps"],
   "prConcurrentLimit": 5,
-  "enabledManagers": ["github-actions", "custom.regex", "dockerfile", "pip_requirements"],
+  "enabledManagers": ["github-actions", "custom.regex", "dockerfile", "pip_requirements", "pep621"],
   "pinDigests": true,
   "ignorePaths": [
     "**/node_modules/**",

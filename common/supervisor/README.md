@@ -5,7 +5,7 @@ on a Unix socket (`/run/emonos/supervisor.sock`).
 
 This directory is self-contained so it can move to its own repository later:
 
-- `emonos_supervisor/` is the package (standard library only); `pyproject.toml` describes it.
+- `emonos_supervisor/` is the package (standard library only, enforced by `tests/test_stdlib_only.py`); `pyproject.toml` describes it. It runs on the image's own `python3` (Debian snapshot or Buildroot package), so there is nothing extra to pin. A future third-party dependency goes in `pyproject.toml`, where Renovate's `pep621` manager tracks it, and is installed from a distro package or a pinned venv.
 - `tests/` are host-only unit tests: `python -m pytest common/supervisor`, no image needed.
 - The interface to the rest of EmonOS is the versioned socket API (`/v1/...`), the
   systemd unit `emonos-supervisor.service`, and `install.sh <target-root>`, which the
