@@ -83,14 +83,23 @@ def main(root: Path, epoch: int) -> None:
     for last in (root / "image/overlay2/imagedb").rglob("lastUpdated"):
         last.write_text(stamp)
 
-    # Newer kernels stamp a random trusted.overlay.uuid on each layer's diff
-    # directory the first time the daemon mounts it. overlayfs recreates it
-    # when needed, and a random value would make every build differ.
+    # While the daemon extracts layers, overlayfs stamps bookkeeping xattrs
+    # that hold random or filesystem-specific values: trusted.overlay.uuid on
+    # each layer's diff directory and trusted.overlay.origin (a file handle on
+    # the staging filesystem) on copied-up directories. Layers that are only
+    # ever lower layers do not use them, so a rebuild would otherwise differ.
+    # (opaque, redirect, whiteouts and impure are deterministic and are kept.)
+    volatile = ("trusted.overlay.uuid", "trusted.overlay.origin")
     for directory in overlay.iterdir():
         diff = directory / "diff"
-        if diff.is_dir() and not diff.is_symlink():
-            if "trusted.overlay.uuid" in os.listxattr(diff, follow_symlinks=False):
-                os.removexattr(diff, "trusted.overlay.uuid", follow_symlinks=False)
+        if not diff.is_dir() or diff.is_symlink():
+            continue
+        for top, dirs, files in os.walk(diff):
+            for name in [*dirs, *files, "."]:
+                path = os.path.join(top, name)
+                for attr in os.listxattr(path, follow_symlinks=False):
+                    if attr in volatile:
+                        os.removexattr(path, attr, follow_symlinks=False)
 
     # Docker's own metadata and directories get the epoch. The files inside the
     # layers (overlay2/<chain ID>/diff/...) keep the modification times their
