@@ -135,3 +135,10 @@ def test_store_builder_needs_root_and_the_matching_engine(tmp_path):
                                 capture_output=True, text=True, env={**env, "EMONOS_DOCKER_ENGINE_DIR": str(tmp_path)})
         assert result.returncode != 0
         assert "28.3.3" in result.stderr and "29.10.2" in result.stderr
+
+
+def test_data_image_keeps_the_owners_of_the_layer_files():
+    """Chowning the staged tree to root must skip the Docker store (www-data, redis, ... own layer files)."""
+    script = (IMAGE_DIR / "make-data-image.sh").read_text()
+    assert 'chown -R 0:0 "$1"' not in script
+    assert '-path "$1/docker" -prune' in script

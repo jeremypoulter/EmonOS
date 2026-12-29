@@ -156,7 +156,9 @@ else
 fi
 # shellcheck disable=SC2016 # Positional arguments expand in the inner sh.
 E2FSPROGS_FAKE_TIME="$SOURCE_DATE_EPOCH" run_as_root sh -c '
-    chown -R 0:0 "$1"
+    # Own everything we staged as root, but not the Docker store: its layer
+    # files carry the owners the images were built with (www-data, redis, ...).
+    find "$1" -path "$1/docker" -prune -o -exec chown -h 0:0 {} +
     exec "$3" -q -F -L emonos-data \
         -U 8b3f7261-7995-4eac-b12e-8e7356827661 \
         -E root_owner=0:0,hash_seed=8b3f7261-7995-4eac-b12e-8e7356827661,lazy_itable_init=0,lazy_journal_init=0 \
