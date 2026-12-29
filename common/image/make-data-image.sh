@@ -138,6 +138,12 @@ fi
 # Only clamp: files inside the Docker store's layers keep their archive times.
 find "$stage" -depth -newermt "@$SOURCE_DATE_EPOCH" -print0 | xargs -0 -r touch -h -d "@$SOURCE_DATE_EPOCH"
 
+# Fingerprints of the staged tree, so two builds that give different images can
+# be compared from their logs (the Buildroot CI rebuilds and compares).
+if [ "$preload" = store ]; then
+    python3 -I "$here/fingerprint-tree.py" "$stage"
+fi
+
 rm -f "$image"
 truncate -s 6G "$image"
 # The stage is owned by the build user. Make every inode root-owned on every
