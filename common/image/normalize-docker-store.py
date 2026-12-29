@@ -18,6 +18,7 @@ driver (the classic image store, not the containerd image store).
 
 import base64
 import datetime
+import errno
 import hashlib
 import os
 import shutil
@@ -82,6 +83,18 @@ def main(root: Path, epoch: int) -> None:
     stamp = datetime.datetime.fromtimestamp(epoch, datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     for last in (root / "image/overlay2/imagedb").rglob("lastUpdated"):
         last.write_text(stamp)
+
+    # Newer kernels stamp a random trusted.overlay.uuid on each layer's diff
+    # directory the first time the daemon mounts it. overlayfs recreates it
+    # when needed, and a random value would make every build differ.
+    for directory in overlay.iterdir():
+        diff = directory / "diff"
+        if diff.is_dir() and not diff.is_symlink():
+            try:
+                os.removexattr(diff, "trusted.overlay.uuid", follow_symlinks=False)
+            except OSError as error:
+                if error.errno != errno.ENODATA:
+                    raise
 
     # Docker's own metadata and directories get the epoch. The files inside the
     # layers (overlay2/<chain ID>/diff/...) keep the modification times their

@@ -141,4 +141,24 @@ def test_data_image_keeps_the_owners_of_the_layer_files():
     """Chowning the staged tree to root must skip the Docker store (www-data, redis, ... own layer files)."""
     script = (IMAGE_DIR / "make-data-image.sh").read_text()
     assert 'chown -R 0:0 "$1"' not in script
-    assert '-path "$1/docker" -prune' in script
+    assert '-path ./docker -prune' in script
+
+
+def test_chown_skips_the_store_even_for_odd_staging_paths(tmp_path):
+    """The traversal used by make-data-image.sh, with a stub chown, in a path with a bracket and a trailing slash."""
+    script = (IMAGE_DIR / "make-data-image.sh").read_text()
+    line = next(l.strip() for l in script.splitlines() if "-path ./docker -prune" in l)
+    stage = tmp_path / "[build]" / "stage"
+    (stage / "docker/overlay2/x/diff").mkdir(parents=True)
+    (stage / "docker/overlay2/x/diff/f").write_text("x")
+    (stage / "other").write_text("y")
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    log = tmp_path / "chown.log"
+    (bindir / "chown").write_text(f'#!/bin/sh\nprintf "%s\\n" "$@" >> {log}\n')
+    (bindir / "chown").chmod(0o755)
+    subprocess.run(["sh", "-c", line, "sh", f"{stage}/"], check=True,
+                   env={**os.environ, "PATH": f"{bindir}:{os.environ['PATH']}"})
+    logged = log.read_text()
+    assert "./other" in logged
+    assert "docker/" not in logged.replace("./docker\n", "")
