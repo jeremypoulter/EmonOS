@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -155,7 +156,7 @@ def test_chown_skips_the_store_even_for_odd_staging_paths(tmp_path):
     bindir = tmp_path / "bin"
     bindir.mkdir()
     log = tmp_path / "chown.log"
-    (bindir / "chown").write_text(f'#!/bin/sh\nprintf "%s\\n" "$@" >> {log}\n')
+    (bindir / "chown").write_text(f'#!/bin/sh\nprintf "%s\\n" "$@" >> {shlex.quote(str(log))}\n')
     (bindir / "chown").chmod(0o755)
     subprocess.run(["sh", "-c", line, "sh", f"{stage}/"], check=True,
                    env={**os.environ, "PATH": f"{bindir}:{os.environ['PATH']}"})
