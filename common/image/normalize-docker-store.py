@@ -89,6 +89,15 @@ def main(root: Path, epoch: int) -> None:
     # the staging filesystem) on copied-up directories. Layers that are only
     # ever lower layers do not use them, so a rebuild would otherwise differ.
     # (opaque, redirect, whiteouts and impure are deterministic and are kept.)
+    # An overlay mount also leaves scratch entries (#NNN, named after inode
+    # numbers of the staging filesystem) in the work directory's own work/work.
+    # They are recreated at the next mount and differ from build to build.
+    for scratch in overlay.glob("*/work/work"):
+        for leftover in list(scratch.iterdir()):
+            if leftover.is_dir() and not leftover.is_symlink():
+                shutil.rmtree(leftover)
+            else:
+                leftover.unlink()
     volatile = ("trusted.overlay.uuid", "trusted.overlay.origin")
     for directory in overlay.iterdir():
         diff = directory / "diff"
