@@ -58,6 +58,9 @@ def main(root: Path) -> None:
             for key, value in fields.items():
                 entry[3].setdefault(key, hashlib.sha256()).update(repr((str(path.relative_to(root)), value)).encode())
             entry[4].append((str(path.relative_to(root)), fields))
+            parts = path.relative_to(root).parts
+            if len(parts) >= 4 and parts[:2] == ("docker", "overlay2") and (len(parts) <= 5 or parts[3] != "diff"):
+                print(f"path {'/'.join(parts)}")
     for name in sorted(groups):
         meta, content, count, kinds, listing = groups[name]
         parts = " ".join(f"{k}={h.hexdigest()[:8]}" for k, h in kinds.items())
