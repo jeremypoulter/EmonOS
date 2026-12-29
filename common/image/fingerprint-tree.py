@@ -40,19 +40,31 @@ def main(root: Path) -> None:
             except OSError:
                 pass
             link = os.readlink(path) if stat.S_ISLNK(info.st_mode) else ""
-            meta = repr((str(path.relative_to(root)), stat.S_IFMT(info.st_mode), stat.S_IMODE(info.st_mode),
-                         info.st_uid, info.st_gid, info.st_size if not stat.S_ISDIR(info.st_mode) else 0,
-                         info.st_mtime_ns, info.st_rdev, link, xattrs))
+            fields = {
+                "type": stat.S_IFMT(info.st_mode), "mode": stat.S_IMODE(info.st_mode),
+                "owner": (info.st_uid, info.st_gid),
+                "size": info.st_size if not stat.S_ISDIR(info.st_mode) else 0,
+                "mtime": info.st_mtime_ns, "rdev": info.st_rdev, "link": link, "xattrs": xattrs,
+            }
+            meta = repr((str(path.relative_to(root)), tuple(fields.values())))
             content = ""
             if stat.S_ISREG(info.st_mode):
                 content = hashlib.sha256(path.read_bytes()).hexdigest()
-            entry = groups.setdefault(group_of(root, path), [hashlib.sha256(), hashlib.sha256(), 0])
+            entry = groups.setdefault(group_of(root, path), [hashlib.sha256(), hashlib.sha256(), 0, {}, []])
             entry[0].update(meta.encode())
             entry[1].update(content.encode())
             entry[2] += 1
+            # One hash per kind of metadata, so a difference names its kind.
+            for key, value in fields.items():
+                entry[3].setdefault(key, hashlib.sha256()).update(repr((str(path.relative_to(root)), value)).encode())
+            entry[4].append((str(path.relative_to(root)), fields))
     for name in sorted(groups):
-        meta, content, count = groups[name]
-        print(f"fingerprint {name} entries={count} meta={meta.hexdigest()[:16]} content={content.hexdigest()[:16]}")
+        meta, content, count, kinds, listing = groups[name]
+        parts = " ".join(f"{k}={h.hexdigest()[:8]}" for k, h in kinds.items())
+        print(f"fingerprint {name} entries={count} meta={meta.hexdigest()[:16]} content={content.hexdigest()[:16]} {parts}")
+        if count <= 12 and name.startswith("docker/overlay2/"):
+            for rel, fields in listing:
+                print(f"detail {rel} {fields}")
 
 
 if __name__ == "__main__":
