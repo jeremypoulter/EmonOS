@@ -7,8 +7,8 @@ Before=emonos-app.service
 [Service]
 Type=oneshot
 # Factory images ship Docker's store unpacked and already marked done, so the
-# image load below is only a fallback (an archive dropped onto the data
-# partition, e.g. by an update). The first boot of a factory image still trims
+# image load below only runs for images built in archive mode (no marker).
+# The first boot of a factory image still trims
 # the data partition's free space once, so the SD card has erased blocks ready
 # for the database and application writes. Imager and dd never discard, so a
 # reused card otherwise erases while it writes; on the bench Pi this cut a

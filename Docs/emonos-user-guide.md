@@ -147,10 +147,12 @@ on the data partition). Raspberry Pi Imager and `dd` never discard, so without
 a trim the card has to erase blocks while it writes. The trim took 2.6 s on the
 bench card. A card or USB adapter that does not support discard is skipped.
 
-If an update ever delivers application images as an archive, `emonos-preload`
-still loads it. That path first waits up to 60 s for the clock to be set from
-the network (a Pi has no clock of its own), because a clock step in the middle
-of a load makes it fail and retry.
+An image built in archive mode (`EMONOS_PRELOAD=archive`, for hosts that cannot
+build the store) still loads `images.tar` on the first boot. That path first
+waits up to 60 s for the clock to be set from the network (a Pi has no clock
+of its own), because a clock step in the middle of a load makes it fail and
+retry. Factory images do not take that path: they carry the completion marker,
+so an archive placed on the data partition later is discarded, not loaded.
 
 ## 4. Console, status and SSH
 

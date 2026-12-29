@@ -133,9 +133,10 @@ else
     sha256sum "$stage/preload/store.manifest" | awk '{print $1}' > "$stage/.preload.done"
 fi
 
-# mke2fs copies inode timestamps from the staging tree. Keep the whole tree
-# at the pinned source epoch, including the Docker archive.
-find "$stage" -depth -print0 | xargs -0 -r touch -h -d "@$SOURCE_DATE_EPOCH"
+# mke2fs copies inode timestamps from the staging tree. Nothing may be later
+# than the pinned source epoch.
+# Only clamp: files inside the Docker store's layers keep their archive times.
+find "$stage" -depth -newermt "@$SOURCE_DATE_EPOCH" -print0 | xargs -0 -r touch -h -d "@$SOURCE_DATE_EPOCH"
 
 rm -f "$image"
 truncate -s 6G "$image"

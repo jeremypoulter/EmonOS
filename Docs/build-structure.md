@@ -50,7 +50,7 @@ unpacked in `/docker` on the data image, plus `.preload.done` and
   the non-root Buildroot builder it re-runs itself in a privileged sibling of
   the builder container (`--volumes-from`), then hands the output back.
   `EMONOS_PRELOAD=archive` keeps the old `images.tar` and needs no root.
-- Reproducible `mke2fs -d` output needs e2fsprogs 1.47.1 or newer, which clamps
+- Layer files keep their archive mtimes (times later than `SOURCE_DATE_EPOCH` are clamped). Reproducible `mke2fs -d` output needs e2fsprogs 1.47.1 or newer, which clamps
   inode ctimes to `SOURCE_DATE_EPOCH` (Buildroot builds 1.47.4, Debian trixie
   ships 1.47.2).
 - On first boot `emonos-preload` checks the image IDs of the four tags against

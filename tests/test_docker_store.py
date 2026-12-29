@@ -97,7 +97,19 @@ def test_normalised_store_does_not_depend_on_random_names(tmp_path):
     assert (top / "lower").read_text() == f"l/{link0}"
     assert os.readlink(first / "overlay2/l" / link0) == f"../{chains[0]}/diff"
     assert (first / "image/overlay2/layerdb/sha256" / chains[1] / "cache-id").read_text() == chains[1]
-    assert int((top / "diff/file").stat().st_mtime) == 1764000000
+    assert int((top / "diff/file").stat().st_mtime) == 1764000000  # extraction time is clamped
+
+
+def test_normaliser_keeps_older_layer_file_times(tmp_path):
+    """Files inside layers keep the times their archive gave them, as docker load leaves them."""
+    chain = "1" * 64
+    make_store(tmp_path, {chain: "a" * 64})
+    payload = tmp_path / "overlay2" / ("a" * 64) / "diff/file"
+    os.utime(payload, (946684800, 946684800))
+    subprocess.run([sys.executable, "-I", str(IMAGE_DIR / "normalize-docker-store.py"),
+                    str(tmp_path), "1764000000"], check=True)
+    assert int((tmp_path / "overlay2" / chain / "diff/file").stat().st_mtime) == 946684800
+    assert int((tmp_path / "overlay2" / chain / "link").stat().st_mtime) == 1764000000
 
 
 def test_normaliser_refuses_a_store_that_is_not_overlay2(tmp_path):

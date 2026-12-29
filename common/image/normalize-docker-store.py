@@ -83,8 +83,16 @@ def main(root: Path, epoch: int) -> None:
     for last in (root / "image/overlay2/imagedb").rglob("lastUpdated"):
         last.write_text(stamp)
 
+    # Docker's own metadata and directories get the epoch. The files inside the
+    # layers (overlay2/<chain ID>/diff/...) keep the modification times their
+    # layer archive gave them, as `docker load` would leave them; only a time
+    # later than the epoch (extraction time, for directories the archive left
+    # implicit) is clamped, so the result does not depend on when this ran.
     for path in [root, *root.rglob("*")]:
-        os.utime(path, (epoch, epoch), follow_symlinks=False)
+        parts = path.relative_to(root).parts
+        in_payload = len(parts) > 2 and parts[0] == "overlay2" and parts[2] == "diff"
+        mtime = min(path.lstat().st_mtime_ns, epoch * 10**9) if in_payload else epoch * 10**9
+        os.utime(path, ns=(mtime, mtime), follow_symlinks=False)
 
 
 if __name__ == "__main__":
