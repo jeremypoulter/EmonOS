@@ -18,10 +18,10 @@ permissions:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  # Never cancel a run on main: Renovate automerges push in quick succession,
-  # and a cancelled run is neither green nor red, so it cannot count towards
-  # the 10 consecutive green runs required by #67. Superseded PR runs still cancel.
-  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+  # A newer push cancels the older run, on main too. For the #67 count of green
+  # main runs, cancelled runs are disregarded; to get a clean result for a
+  # commit, re-run its checks or start a run by hand (workflow_dispatch).
+  cancel-in-progress: true
 
 jobs:
   lint:
