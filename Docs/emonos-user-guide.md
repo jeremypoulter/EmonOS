@@ -154,6 +154,20 @@ of its own), because a clock step in the middle of a load makes it fail and
 retry. Factory images do not take that path: they carry the completion marker,
 so an archive placed on the data partition later is discarded, not loaded.
 
+Measured on a Pi 4 with a SanDisk 16 GB card (8.8 MB/s sequential write when
+worn, 27 MB/s freshly trimmed), wired Ethernet, from power-on to a committed
+health check, on a fresh flash:
+
+| Build | Time to healthy app |
+| --- | --- |
+| Buildroot, images loaded at first boot (before #97) | 5.5 to 7 min |
+| Debian, images loaded at first boot (before #97) | 5.3 to 5.4 min |
+| Buildroot, prebuilt store, zero-filled card | about 70 to 80 s, one boot |
+
+The prebuilt-store figure is a single run on an erased card; a worn card was
+not measured. A card that has been written full many times (a reused emonSD
+card) took 701 s for the old load alone.
+
 ## 4. Console, status and SSH
 
 The Pi serial console is 115200 8N1. Prefer the stable USB-port path, not a
