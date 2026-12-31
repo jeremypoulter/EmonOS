@@ -140,27 +140,78 @@ def test_unreadable_archive_fails_instead_of_hanging(tmp_path):
     assert not (data / ".preload.done").exists()
 
 
-def test_first_boot_trims_data_partition_before_loading():
-    """The preload unit trims /mnt/data only on a factory first boot, and never fails on it."""
+def test_first_boot_trims_data_partition_once_and_never_fails_on_it():
+    """The unit trims /mnt/data on a factory first boot (own marker: the image ships .preload.done)."""
     unit = (Path(__file__).parents[1]
             / "common/app/rootfs-overlay/etc/systemd/system/emonos-preload.service").read_text()
     pre = [line for line in unit.splitlines()
            if line.startswith("ExecStartPre=") and "fstrim" in line]
     assert len(pre) == 1
     assert pre[0].startswith("ExecStartPre=-")
-    assert "test -e /mnt/data/.preload.done ||" in pre[0]
-    assert "/mnt/data" in pre[0]
+    assert "test -e /mnt/data/.trimmed ||" in pre[0]
+    assert "touch /mnt/data/.trimmed" in pre[0]
+    # The factory image ships .preload.done, so keying the trim on it would disable it.
+    assert ".preload.done" not in pre[0]
 
 
-def test_first_boot_waits_for_the_clock_before_loading():
-    """The load starts after the first clock step, on a factory first boot only (#97)."""
+def test_clock_wait_happens_only_before_an_archive_load():
+    """The wait for the first clock step only guards a `docker load` (#97)."""
     unit = (SCRIPT.parents[2] / "etc/systemd/system/emonos-preload.service").read_text()
     pre = [line for line in unit.splitlines()
            if line.startswith("ExecStartPre=") and "emonos-wait-time-sync" in line]
     assert len(pre) == 1
     assert not pre[0].startswith("ExecStartPre=-")  # the helper itself always exits 0
     assert "test -e /mnt/data/.preload.done ||" in pre[0]
+    assert "test ! -e /mnt/data/preload/images.tar ||" in pre[0]
     assert (SCRIPT.parent / "emonos-wait-time-sync").stat().st_mode & 0o111
+
+
+def run_store_check(tmp_path, manifest: str | None, images: dict[str, str]):
+    """Run emonos-preload on a factory image: marker present, no archive."""
+    data = tmp_path / "data"
+    (data / "preload").mkdir(parents=True)
+    (data / ".preload.done").write_text("x\n")
+    if manifest is not None:
+        (data / "preload/store.manifest").write_text(manifest)
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    cases = "\n".join(f'  "{tag}") echo {image_id} ;;' for tag, image_id in images.items())
+    (bin_dir / "docker").write_text(
+        '#!/bin/sh\n[ "$1 $2" = "image inspect" ] || exit 9\n'
+        f'case "$5" in\n{cases}\n  *) exit 1 ;;\nesac\n')
+    (bin_dir / "docker").chmod(0o755)
+    script = tmp_path / "preload"
+    script.write_text(SCRIPT.read_text().replace("/mnt/data", str(data)))
+    script.chmod(0o755)
+    result = subprocess.run([str(script)], capture_output=True, text=True, timeout=15,
+                            env={**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}"})
+    return result, data
+
+
+def test_factory_store_is_checked_once_against_the_manifest(tmp_path):
+    result, data = run_store_check(
+        tmp_path, "emonos/a:1 sha256:aa\nemonos/b:1 sha256:bb\n",
+        {"emonos/a:1": "sha256:aa", "emonos/b:1": "sha256:bb"})
+    assert result.returncode == 0, result.stderr
+    assert not (data / "preload/store.manifest").exists()
+    assert (data / ".preload.done").exists()
+
+
+@pytest.mark.parametrize("images", [
+    {"emonos/a:1": "sha256:aa"},                              # an image is missing
+    {"emonos/a:1": "sha256:aa", "emonos/b:1": "sha256:cc"},   # an image is a different one
+])
+def test_wrong_factory_store_fails_the_unit_and_keeps_the_manifest(tmp_path, images):
+    result, data = run_store_check(
+        tmp_path, "emonos/a:1 sha256:aa\nemonos/b:1 sha256:bb\n", images)
+    assert result.returncode == 3
+    assert "emonos/b:1" in result.stderr
+    assert (data / "preload/store.manifest").exists()
+
+
+def test_boot_after_the_check_does_not_touch_docker(tmp_path):
+    result, _ = run_store_check(tmp_path, None, {})
+    assert result.returncode == 0, result.stderr
 
 
 def test_unit_retries_the_load_but_not_a_checksum_mismatch(tmp_path):

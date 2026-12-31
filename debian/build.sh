@@ -240,6 +240,11 @@ case $board in
 x86-64-vm) platform=linux/amd64 ;;
 rpi4) platform=linux/arm64 ;;
 esac
+# The unpacked image store must come from the Docker series the image ships.
+# mkosi deletes the dpkg database, so read the version from the recorded list.
+TARGET_DOCKER_VERSION=$(sed -n 's/^docker-ce=//p' "$images/packages.txt")
+test -n "$TARGET_DOCKER_VERSION" || { echo "docker-ce is not in packages.txt" >&2; exit 1; }
+export TARGET_DOCKER_VERSION
 PLATFORM=$platform "$common/image/make-data-image.sh" "$root" "$images/data.ext4" "$work/data"
 
 # 8. Disk image, using genimage.

@@ -101,11 +101,18 @@ jobs:
         run: |
           image="$BUILD_DIR/images/emonos-$TARGET.img"
           before=$(sha256sum "$image" | cut -d' ' -f1)
+          # Hash every intermediate image too, so a mismatch names the part.
+          (cd "$BUILD_DIR/images" && find . -maxdepth 1 -type f -print0 | sort -z | xargs -0 sha256sum) > "$RUNNER_TEMP/parts-before.txt"
           ci/builder/run.sh emonos-builder:ci \
             "$CACHE_ROOT/dl" "$CACHE_ROOT/ccache/$TARGET" \
             make "$MAKE_TARGET"
           after=$(sha256sum "$image" | cut -d' ' -f1)
           printf 'initial=%s\nrebuilt=%s\n' "$before" "$after" > image-reproducibility.txt
+          if test "$before" != "$after"; then
+            (cd "$BUILD_DIR/images" && find . -maxdepth 1 -type f -print0 | sort -z | xargs -0 sha256sum) > "$RUNNER_TEMP/parts-after.txt"
+            echo 'Images that differ between the two builds:'
+            diff "$RUNNER_TEMP/parts-before.txt" "$RUNNER_TEMP/parts-after.txt" || true
+          fi
           test "$before" = "$after"
 
       - name: Validate Pi redundant boot-state image and bundle

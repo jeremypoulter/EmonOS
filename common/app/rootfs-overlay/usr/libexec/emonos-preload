@@ -5,13 +5,42 @@ preload=/mnt/data/preload
 archive="$preload/images.tar"
 checksum="$preload/images.tar.sha256"
 done=/mnt/data/.preload.done
+# Written by the image build next to the unpacked Docker store (data image
+# /docker): one "<tag> <image ID>" line per application image.
+manifest="$preload/store.manifest"
 
 mkdir -p "$(dirname "$done")"
+
+# Factory images ship Docker's store already unpacked (#97) together with the
+# marker, so the first boot only has to check that the store is the one the
+# image was built with. Image IDs are content hashes of each image's
+# configuration, so a missing or wrong store shows up here, in a second,
+# rather than as a failing container much later. This does not re-hash layer
+# files (the flasher verifies the write); the old archive checksum could not
+# authenticate anything either. The manifest is removed after the check, so it
+# runs once; a failed check leaves it and fails the unit, which keeps
+# emonos-app from starting on a bad store.
+verify_store() {
+    test -f "$manifest" || return 0
+    while read -r tag id; do
+        actual=$(docker image inspect --format '{{.Id}}' "$tag") || {
+            echo "emonos-preload: image $tag is missing from the factory image store" >&2
+            return 3
+        }
+        if test "$actual" != "$id"; then
+            echo "emonos-preload: image $tag is $actual, expected $id" >&2
+            return 3
+        fi
+    done < "$manifest"
+    rm -f "$manifest"
+    sync
+}
 
 # A prior run may have committed the completion marker and lost power before
 # deleting its recovery archive. The marker is written only after docker load
 # and sync, so the images are durable; clean up the stale archive and succeed.
 if test -e "$done"; then
+    verify_store || exit 3
     rm -f "$archive" "$checksum" "$done.tmp"
     sync
     exit 0

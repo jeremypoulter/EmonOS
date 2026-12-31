@@ -42,4 +42,23 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     fi \
  && rm -rf /var/lib/apt/lists/*
 
+# The pinned Docker engine that builds the unpacked application image store
+# (common/image/build-docker-store.sh). Keep the version and hashes equal to
+# common/image/docker-engine.lock (tests/test_docker_store.py checks this).
+ARG DOCKER_ENGINE_VERSION=29.10.2
+ARG DOCKER_ENGINE_SHA256_X86_64=6813af07af22b513006ef8c5a06ce9de8e19342274fdd300999ebd11ef5501d9
+ARG DOCKER_ENGINE_SHA256_AARCH64=99b00c61e432feedd1c723fb95c9d8b639e7d46948d527346764f467611d205f
+RUN arch=$(uname -m) \
+ && case "$arch" in \
+      x86_64) sha=$DOCKER_ENGINE_SHA256_X86_64 ;; \
+      aarch64) sha=$DOCKER_ENGINE_SHA256_AARCH64 ;; \
+      *) echo "no pinned Docker engine for $arch" >&2; exit 1 ;; \
+    esac \
+ && curl -fsSL -o /tmp/docker.tgz "https://download.docker.com/linux/static/stable/$arch/docker-$DOCKER_ENGINE_VERSION.tgz" \
+ && echo "$sha  /tmp/docker.tgz" | sha256sum -c - \
+ && mkdir -p /opt/docker-engine \
+ && tar -xzf /tmp/docker.tgz -C /opt/docker-engine --strip-components=1 \
+ && rm /tmp/docker.tgz
+ENV EMONOS_DOCKER_ENGINE_DIR=/opt/docker-engine
+
 WORKDIR /workspace

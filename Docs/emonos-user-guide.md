@@ -120,27 +120,53 @@ runtime partition layout has deliberately changed, with
 
 ### First-boot time and card speed
 
-On the first boot after flashing, EmonOS loads its application container images
-once (`emonos-preload`). This is bound by how fast the card writes many small
-files, not by the Pi. Before it starts, EmonOS waits up to 60 s for the clock
-to be set from the network (a Pi has no clock of its own) and trims the data
-partition's free space.
+The factory image carries its application container images already unpacked
+into Docker's data directory (`/var/lib/docker`, kept on the data partition).
+First boot therefore only grows the data partition, trims its free space and
+starts the stack: no image is loaded. Before this change a first boot wrote
+1.2 GB of small files through `docker load`, which took 5 to 12 minutes on the
+bench Pi 4 and was bound by the card's write speed, not by the Pi (issue #97).
+The target is a healthy application in under two minutes with no reboot.
 
-Measured on a Pi 4 with a SanDisk 16 GB card ("SA16G", 8.8 MB/s sequential
-write when worn, 27 MB/s freshly trimmed), wired Ethernet, from power-on to a
-committed health check, on a fresh flash:
+What a first boot still does depends on the card only for a few hundred MB of
+writes (the database's first initialisation). A worn or slow card makes that
+slower, not minutes slower.
+
+**Card recommendation.** Use a new card, or one that has been erased, from a
+known brand: 16 GB or larger, UHS-I, application performance class **A1 or
+better** (at least 1500 random read and 500 random write IOPS). Avoid
+unbranded cards and old cards that have been written full many times (a reused
+emonSD card): on the bench card, the same 512 MB write took 58 s when worn
+(8.8 MB/s), 19 s once trimmed (27 MB/s). Ongoing database and feed writes
+benefit from the same card quality, so the guidance is not only about first
+boot. A USB SSD is faster still but needs bootloader support that the factory
+image does not set up.
+
+The first boot trims the data partition's free space once (`.trimmed` marker
+on the data partition). Raspberry Pi Imager and `dd` never discard, so without
+a trim the card has to erase blocks while it writes. The trim took 2.6 s on the
+bench card. A card or USB adapter that does not support discard is skipped.
+
+An image built in archive mode (`EMONOS_PRELOAD=archive`, for hosts that cannot
+build the store) still loads `images.tar` on the first boot. That path first
+waits up to 60 s for the clock to be set from the network (a Pi has no clock
+of its own), because a clock step in the middle of a load makes it fail and
+retry. Factory images do not take that path: they carry the completion marker,
+so an archive placed on the data partition later is discarded, not loaded.
+
+Measured on a Pi 4 with a SanDisk 16 GB card (8.8 MB/s sequential write when
+worn, 27 MB/s freshly trimmed), wired Ethernet, from power-on to a committed
+health check, on a fresh flash:
 
 | Build | Time to healthy app |
 | --- | --- |
-| Buildroot | 5.5 to 7 min (a clock step mid-load costs about 100 s more) |
-| Debian | 5.3 to 5.4 min |
+| Buildroot, images loaded at first boot (before #97) | 5.5 to 7 min |
+| Debian, images loaded at first boot (before #97) | 5.3 to 5.4 min |
+| Buildroot, prebuilt store, zero-filled card | about 70 to 80 s, one boot |
 
-A card that has been written full many times (a reused emonSD card) can take
-longer: 701 s for the load alone was measured on a card with weeks of use,
-before the first-boot trim. Use a new or recently erased card from a known
-brand (A1 or A2 rated is recommended) and expect the first boot to take
-several minutes. Nothing needs doing during that time: the Pi does not
-reboot, and later boots take well under a minute.
+The prebuilt-store figure is a single run on an erased card; a worn card was
+not measured. A card that has been written full many times (a reused emonSD
+card) took 701 s for the old load alone.
 
 ## 4. Console, status and SSH
 

@@ -23,7 +23,7 @@ rootfs inside the run.
 | checkout | `/workspace` | Buildroot tree and `output/<target>` |
 | download cache argument | `/cache/dl` | `BR2_DL_DIR` |
 | ccache argument | `/cache/ccache` | `BR2_CCACHE_DIR` |
-| `/var/run/docker.sock` | same | `preload-images.sh` pulls and saves images |
+| `/var/run/docker.sock` | same | `make-data-image.sh` pulls and saves images, and starts a privileged sibling of the builder to build the unpacked Docker image store as root |
 
 Example:
 

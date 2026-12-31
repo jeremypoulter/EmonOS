@@ -6,16 +6,20 @@ Before=emonos-app.service
 
 [Service]
 Type=oneshot
-# Factory first boot only (no completion marker): trim the data partition's
-# free space so the SD card has erased blocks ready for the docker load.
-# Imager and dd never discard, so a reused card otherwise erases while it
-# writes. On the bench Pi this cut the load from 352 s to 164 s; the trim
-# itself took 2.6 s (#97). '-' ignores a card or adapter without discard.
-# fstrim is found on PATH: Buildroot installs it in /usr/bin, Debian in /usr/sbin.
-ExecStartPre=-/bin/sh -c 'test -e /mnt/data/.preload.done || fstrim -v /mnt/data'
-# Wait (bounded) for the first clock step before loading, so it does not
-# happen mid-load; see emonos-wait-time-sync. Factory first boot only.
-ExecStartPre=/bin/sh -c 'test -e /mnt/data/.preload.done || /usr/libexec/emonos-wait-time-sync 60'
+# Factory images ship Docker's store unpacked and already marked done, so the
+# image load below only runs for images built in archive mode (no marker).
+# The first boot of a factory image still trims
+# the data partition's free space once, so the SD card has erased blocks ready
+# for the database and application writes. Imager and dd never discard, so a
+# reused card otherwise erases while it writes; on the bench Pi this cut a
+# 1.2 GB write from 352 s to 164 s, and the trim itself took 2.6 s (#97). It
+# has its own marker, since .preload.done is present from the start. '-'
+# ignores a card or adapter without discard. fstrim is found on PATH:
+# Buildroot installs it in /usr/bin, Debian in /usr/sbin.
+ExecStartPre=-/bin/sh -c 'test -e /mnt/data/.trimmed || { fstrim -v /mnt/data; touch /mnt/data/.trimmed; }'
+# Before loading an archive, wait (bounded) for the first clock step, so it
+# does not happen mid-load; see emonos-wait-time-sync.
+ExecStartPre=/bin/sh -c 'test -e /mnt/data/.preload.done || test ! -e /mnt/data/preload/images.tar || /usr/libexec/emonos-wait-time-sync 60'
 # The load is retried (three attempts, not on a checksum mismatch, which exits
 # 2). On a Pi without an RTC, systemd-timesyncd steps the clock by weeks in the
 # middle of the first load; containerd then expires the lease of the in-flight

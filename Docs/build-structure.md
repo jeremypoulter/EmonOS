@@ -28,3 +28,34 @@ set and SBOM, the Pi boot payload (`Image` vs `kernel8.img`, and each variant's
 Put the board's facts in its `meta` (`PARTITION_TABLE_TYPE`, boot size, kernel
 file) and its boot payload and `config.txt` in the variant's build. A board that
 boots through U-Boot and needs a hybrid MBR sets `PARTITION_TABLE_TYPE=hybrid`.
+
+## Factory application image store (#97)
+
+`common/image/make-data-image.sh` ships the application images already
+unpacked in `/docker` on the data image, plus `.preload.done` and
+`preload/store.manifest`, so the first boot does not `docker load`.
+
+- `build-docker-store.sh` loads the locked images (the canonicalised archive)
+  into a private dockerd, a pinned static Docker bundle (`docker-engine.lock`,
+  installed at `/opt/docker-engine` by both builder Dockerfiles), using the
+  classic overlay2 store. The device's `daemon.json` deliberately does not pin a
+  store: Docker keeps overlay2 where `overlay2/` is populated (factory image)
+  and the containerd store where it is empty (a device updated from an older
+  image), so OTA updates and rollback keep seeing their own images.
+  The bundle's major.minor must equal the Docker in the image
+  (`TARGET_DOCKER_VERSION`, from Buildroot's `docker-engine-<ver>` build
+  directory or Debian's recorded `docker-ce` version).
+- `normalize-docker-store.py` makes the result reproducible: it deletes daemon
+  state (engine ID, BoltDB files, build cache, network state), renames each
+  layer after its chain ID and rewrites the links, and fixes timestamps.
+- Whiteouts (character devices) and opaque directories (`trusted.overlay.*`
+  xattrs) need real root, so the script runs in a RAM-backed tmpfs as root. On
+  the non-root Buildroot builder it re-runs itself in a privileged sibling of
+  the builder container (`--volumes-from`), then hands the output back.
+  `EMONOS_PRELOAD=archive` keeps the old `images.tar` and needs no root.
+- Layer files keep their archive mtimes (times later than `SOURCE_DATE_EPOCH` are clamped). Reproducible `mke2fs -d` output needs e2fsprogs 1.47.1 or newer, which clamps
+  inode ctimes to `SOURCE_DATE_EPOCH` (Buildroot builds 1.47.4, Debian trixie
+  ships 1.47.2).
+- On first boot `emonos-preload` checks the image IDs of the four tags against
+  `store.manifest`, once. The old archive checksum is gone: it never
+  authenticated anything and the archive no longer exists.
