@@ -3,11 +3,11 @@ name: Buildroot tag bump
 # Renovate's submodule manager follows branches, not release tags, so this job
 # opens the PR when a new Buildroot release tag appears (#69). The PR runs the
 # normal CI; merge it only when the builds and tests are green.
-# Delete this workflow if the Buildroot build is dropped (#64).
+# Not scheduled: Debian is the base OS and Buildroot is out of CI (#64), so a
+# bump PR would not be tested. Run it by hand, then run "Buildroot (manual)"
+# on the PR branch.
 
 on:
-  schedule:
-    - cron: "17 4 * * 1"
   workflow_dispatch:
 
 permissions: {}

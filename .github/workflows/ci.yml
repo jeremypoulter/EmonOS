@@ -91,23 +91,6 @@ jobs:
         # intentionally unavailable. git show checks this commit directly.
         run: git show --check --format= HEAD
 
-  build-buildroot-x86-64-vm:
-    name: Build buildroot x86-64-vm
-    needs: lint
-    uses: ./.github/workflows/build-buildroot.yml
-    with:
-      target: x86-64-vm
-      fixtures: true
-
-  # The Pi is built but not tested here, so no test job depends on it.
-  build-buildroot-rpi4:
-    name: Build buildroot rpi4
-    needs: lint
-    uses: ./.github/workflows/build-buildroot.yml
-    with:
-      target: rpi4
-      fixtures: false
-
   # Debian rpi4 builds the root filesystem and boot files only (#61); it has no
   # disk image or tests yet. It runs on a native arm64 runner.
   build-debian-rpi4:
@@ -126,6 +109,9 @@ jobs:
       target: x86-64-vm
       fixtures: true
 
+  # Debian is the base OS (#64). The Buildroot build is not part of CI; run it
+  # by hand with the "Buildroot (manual)" workflow.
+  #
   # The same test workflow runs against every variant, and each test depends
   # only on its own image build. The Pi is built but not tested here: its tests
   # need the bench. To test a live Pi, add a job below that calls test.yml with
@@ -133,16 +119,6 @@ jobs:
   # target: rpi4 and pi_serial. test.yml runs the caller's revision and scripts
   # on that runner, so guard the job with a trusted event (never pull_request)
   # and use a runner group that does not accept pull request workflows.
-  test-buildroot:
-    name: Test buildroot x86-64-vm
-    needs: build-buildroot-x86-64-vm
-    uses: ./.github/workflows/test.yml
-    with:
-      variant: buildroot
-      target: x86-64-vm
-      mode: vm
-      update_tests: true
-
   test-debian:
     name: Test debian x86-64-vm
     needs: build-debian-x86-64-vm
@@ -159,7 +135,7 @@ jobs:
   # job summary.
   report:
     name: Publish test results
-    needs: [test-buildroot, test-debian]
+    needs: [test-debian]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-24.04
     permissions:
@@ -190,11 +166,8 @@ jobs:
     if: always()
     needs:
       - lint
-      - build-buildroot-x86-64-vm
-      - build-buildroot-rpi4
       - build-debian-rpi4
       - build-debian-x86-64-vm
-      - test-buildroot
       - test-debian
       - report
     runs-on: ubuntu-24.04
