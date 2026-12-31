@@ -1,0 +1,41 @@
+name: Buildroot (manual)
+
+# Buildroot is not part of automatic CI (#64: Debian is the base OS, at least
+# initially). This builds and optionally tests it on demand, on any branch:
+# Actions > Buildroot (manual) > Run workflow. Not required by branch
+# protection; it is not part of the "CI result" check.
+
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: Hardware target
+        type: choice
+        options: [x86-64-vm, rpi4]
+        default: x86-64-vm
+      test:
+        description: Run the VM test suite (x86-64-vm only)
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build buildroot ${{ inputs.target }}
+    uses: ./.github/workflows/build-buildroot.yml
+    with:
+      target: ${{ inputs.target }}
+      fixtures: ${{ inputs.target == 'x86-64-vm' }}
+
+  test:
+    name: Test buildroot x86-64-vm
+    needs: build
+    if: ${{ inputs.test && inputs.target == 'x86-64-vm' }}
+    uses: ./.github/workflows/test.yml
+    with:
+      variant: buildroot
+      target: x86-64-vm
+      mode: vm
+      update_tests: true

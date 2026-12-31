@@ -2,13 +2,21 @@
 
 ## Decision record
 
-**Both builds are kept, in parallel.** Decided by the maintainer on 2026-12-07
-after the first measurements; no final base OS is chosen. Both build from
-shared assembly code (`common/`, PR 177), reach the same tests (131 pass on
-each Pi 4 and x86 target) and ship the same partition layout. The comparison
-below is repeated on each main build so the choice (question Q13) can be made
-on current numbers when it is needed. Anything that would end one build (for
-example, a security fix only one can take) must be raised in a new issue.
+**2026-12-31: the base OS will be Debian, at least initially.** Decided by the
+maintainer. Buildroot is no longer part of automatic CI. Most of its code stays
+in the repository (`buildroot/`, `buildroot-external/`, `build-buildroot.yml`)
+and can be built by hand with the "Buildroot (manual)" workflow, because it may
+be revisited. Issues that only concern Buildroot are disregarded for now and
+carry the `buildroot` label (#64). The scheduled Buildroot and Ubuntu builder
+bump jobs are switched to manual runs for the same reason.
+
+Earlier decision, **2026-12-07**: both builds kept in parallel after the first
+measurements, with no final base OS chosen. Both build from shared assembly
+code (`common/`, PR 177), reach the same tests (131 pass on each Pi 4 and x86
+target) and ship the same partition layout. The comparison below was made on
+each main build up to that point and is kept for reference; it is no longer
+refreshed automatically. Anything that would make Debian unsuitable (for
+example, a security fix only Buildroot can take) must be raised in a new issue.
 
 ## How the numbers are made
 

@@ -5,11 +5,10 @@ name: Ubuntu builder bump
 # reproducible. They have to move together, or apt fails with held broken
 # packages because the newer base image has updates the old snapshot lacks.
 # Renovate's digest updates for this image are disabled (renovate.json); this
-# weekly job moves both. See snapshot-bump.yml and ci/update-snapshot.py.
+# job moves both. It is not scheduled while Buildroot is out of CI (#64); run it
+# by hand. See snapshot-bump.yml and ci/update-snapshot.py.
 
 on:
-  schedule:
-    - cron: "41 4 * * 1"
   workflow_dispatch:
 
 permissions: {}
