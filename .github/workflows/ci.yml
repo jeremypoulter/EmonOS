@@ -8,12 +8,19 @@ on:
   # OEM organisation, see ci/admin/README.md).
   merge_group:
   workflow_dispatch:
+  # A daily run of main on its own, so a flaky test shows up without waiting
+  # for a push (#67: the 10-green-runs bar counts scheduled re-runs).
+  schedule:
+    - cron: '23 3 * * *'
 
 permissions:
   contents: read
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
+  # A newer push cancels the older run, on main too. For the #67 count of green
+  # main runs, cancelled runs are disregarded; to get a clean result for a
+  # commit, re-run its checks or start a run by hand (workflow_dispatch).
   cancel-in-progress: true
 
 jobs:
