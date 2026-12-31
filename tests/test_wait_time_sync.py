@@ -38,8 +38,14 @@ def test_returns_as_soon_as_the_stamp_appears(tmp_path):
     proc = subprocess.Popen(
         [str(SCRIPT), "30"], stdout=subprocess.PIPE, text=True,
         env={**os.environ, "EMONOS_TIMESYNC_STAMP": str(stamp)})
-    time.sleep(1.5)
+    # Wait until the helper is in its polling loop (it has started a `sleep`).
+    deadline = time.monotonic() + 10
+    while subprocess.run(["pgrep", "-P", str(proc.pid), "sleep"],
+                         capture_output=True).returncode != 0:
+        assert time.monotonic() < deadline, "helper never started waiting"
+        time.sleep(0.05)
     stamp.touch()
     out, _ = proc.communicate(timeout=10)
     assert proc.returncode == 0
     assert "synchronised after" in out
+    assert "synchronised after 0s" not in out
