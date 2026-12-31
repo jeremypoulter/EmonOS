@@ -32,12 +32,15 @@ def test_builder_images_carry_the_pinned_engine(dockerfile):
     assert "sha256sum -c" in text
 
 
-def test_docker_is_configured_for_the_classic_overlay2_store():
-    """The build writes overlay2 data; the device must not switch to the containerd store."""
+def test_daemon_json_does_not_pin_the_image_store():
+    """Docker picks the store from the data root: a populated overlay2/ (factory image) keeps overlay2,
+    an empty one (a device updated from an older image) keeps the containerd store. Pinning overlay2
+    would hide an updated device's images and, through the overlay2/ directory the new slot creates,
+    the rollback slot's too."""
     for board in ("pc/x86-64-vm", "raspberrypi/rpi4"):
         config = json.loads((ROOT / f"buildroot-external/board/{board}/rootfs-overlay/etc/docker/daemon.json").read_text())
-        assert config["storage-driver"] == "overlay2"
-        assert config["features"] == {"containerd-snapshotter": False}
+        assert "storage-driver" not in config
+        assert "features" not in config
 
 
 def test_both_builds_pass_the_shipped_docker_version():

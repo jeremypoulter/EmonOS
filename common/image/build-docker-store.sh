@@ -14,8 +14,8 @@
 #
 # The engine is a pinned static Docker bundle (docker-engine.lock), run as a
 # private daemon: own socket, no network setup, classic overlay2 image store
-# (the image store the device is configured for, see
-# common/app/rootfs-overlay/etc/docker/daemon.json). The result is normalised
+# (the device's Docker keeps overlay2 when it finds this populated overlay2/
+# directory in its data root; daemon.json does not pin it). The result is normalised
 # by normalize-docker-store.py so repeated builds are byte-identical.
 #
 # Environment:

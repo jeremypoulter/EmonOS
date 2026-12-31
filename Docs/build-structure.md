@@ -38,7 +38,10 @@ unpacked in `/docker` on the data image, plus `.preload.done` and
 - `build-docker-store.sh` loads the locked images (the canonicalised archive)
   into a private dockerd, a pinned static Docker bundle (`docker-engine.lock`,
   installed at `/opt/docker-engine` by both builder Dockerfiles), using the
-  classic overlay2 store. `daemon.json` on the device pins the same store.
+  classic overlay2 store. The device's `daemon.json` deliberately does not pin a
+  store: Docker keeps overlay2 where `overlay2/` is populated (factory image)
+  and the containerd store where it is empty (a device updated from an older
+  image), so OTA updates and rollback keep seeing their own images.
   The bundle's major.minor must equal the Docker in the image
   (`TARGET_DOCKER_VERSION`, from Buildroot's `docker-engine-<ver>` build
   directory or Debian's recorded `docker-ce` version).
