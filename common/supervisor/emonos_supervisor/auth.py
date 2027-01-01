@@ -1,10 +1,12 @@
 """Per-device token. Created on first start, readable by root only."""
 
 import hmac
+import json
 import os
 import secrets
 import socket
 import struct
+import urllib.request
 
 
 def load_or_create_token(path):
@@ -40,3 +42,16 @@ def peer_uid(sock):
     """
     creds = sock.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize("3i"))
     return struct.unpack("3i", creds)[1]
+
+
+def emoncms_admin_check(url, timeout=5):
+    """Build a session check: ask emoncms itself whether a cookie is an admin session.
+
+    The supervisor never parses sessions; emoncms answers {"admin": true} at `url`
+    (a loopback URL, so the cookie goes nowhere else).
+    """
+    def check(cookie):
+        request = urllib.request.Request(url, headers={"Cookie": cookie})
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            return json.load(response).get("admin") is True
+    return check
