@@ -470,12 +470,12 @@ def test_monitor_flags_a_failed_service_that_is_not_running_but_does_not_restart
     state["services"] = _svc()
     mon.check()
     assert mon.snapshot()["flagged"] == {}
-def _peer_server(tmp_path, uids):
+def _peer_server(tmp_path, uids, session_check=None):
     import os
     reg = Registry()
     reg.register("look")(lambda p: {"ok": True})
     reg.register("change", kind="write")(lambda p: {"changed": True})
-    server = Server(str(tmp_path / "p.sock"), reg, "secret", peer_uids=uids)
+    server = Server(str(tmp_path / "p.sock"), reg, "secret", peer_uids=uids, session_check=session_check)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     return server, os.getuid()
 
@@ -543,3 +543,37 @@ def test_monitor_not_running_flag_does_not_block_a_later_unhealthy_restart():
     state["services"] = _svc(db="unhealthy")     # started again, but unhealthy
     mon.check(); mon.check()
     assert restarts == ["db"] and "db" not in mon.snapshot()["flagged"]
+
+
+def _post_with_cookie(sock, path, cookie):
+    conn = UnixConn(sock)
+    headers = {"Content-Type": "application/json"}
+    if cookie:
+        headers["X-Emoncms-Cookie"] = cookie
+    conn.request("POST", path, body="{}", headers=headers)
+    response = conn.getresponse()
+    return response.status, json.loads(response.read())
+
+
+def test_peer_write_needs_an_admin_session(tmp_path, caplog):
+    import os
+    server, _ = _peer_server(tmp_path, [os.getuid()], session_check=lambda c: c == "admin-cookie")
+    try:
+        with caplog.at_level(logging.INFO, logger="emonos.supervisor.audit"):
+            assert _post_with_cookie(server.server_address, "/v1/operations/change", "admin-cookie")[0] == 200
+            assert "by=session" in caplog.text
+        assert _post_with_cookie(server.server_address, "/v1/operations/change", "user-cookie")[0] == 403
+        assert _post_with_cookie(server.server_address, "/v1/operations/change", None)[0] == 403
+    finally:
+        server.shutdown(); server.server_close()
+
+
+def test_session_check_errors_deny(tmp_path):
+    import os
+    def boom(_cookie):
+        raise OSError("emoncms down")
+    server, _ = _peer_server(tmp_path, [os.getuid()], session_check=boom)
+    try:
+        assert _post_with_cookie(server.server_address, "/v1/operations/change", "x")[0] == 403
+    finally:
+        server.shutdown(); server.server_close()

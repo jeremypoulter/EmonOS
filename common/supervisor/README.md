@@ -22,3 +22,12 @@ operations from such a caller get 403. A request that presents a wrong token is 
 never falls back to its peer identity. The socket is group-owned by that uid's gid (mode 0660)
 so the container can connect. Assumes no user-namespace remapping of container uids. Every
 call is audited with `by=token` or `by=peer`.
+
+## Writes from the web container (admin session)
+
+A peer caller cannot write on its uid alone. It must also forward the user's emoncms cookie in
+`X-Emoncms-Cookie`; the supervisor asks emoncms itself (`--session-url`, default
+`http://127.0.0.1/emonos/session`, served by the emoncms-emonos module) whether that cookie is an
+admin session, and allows the write only if it answers `{"admin": true}`. Any error, a missing
+cookie or an empty `--session-url` means 403. Audited as `by=session`. The token never enters the
+web container.

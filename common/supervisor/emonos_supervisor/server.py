@@ -94,6 +94,17 @@ class _Handler(BaseHTTPRequestHandler):
             pass
         return None
 
+    def _admin_session(self):
+        cookie = self.headers.get("X-Emoncms-Cookie")
+        check = self.server.session_check
+        if not cookie or check is None:
+            return False
+        try:
+            return bool(check(cookie))
+        except Exception:  # emoncms down or odd reply: deny
+            audit.warning("session check failed")
+            return False
+
     def do_GET(self):
         self.principal = self._principal()
         if not self.principal:
@@ -115,7 +126,10 @@ class _Handler(BaseHTTPRequestHandler):
             except UnknownOperation:
                 writes = False  # reported as unknown below
             if writes:
-                return self._reject(403, {"error": "forbidden"}, name)
+                # A write from the web container needs a live emoncms admin session.
+                if not self._admin_session():
+                    return self._reject(403, {"error": "forbidden"}, name)
+                self.principal = "session"
         try:
             length = int(self.headers.get("Content-Length", "0"))
             if not 0 <= length <= MAX_BODY:
@@ -142,8 +156,9 @@ class _Handler(BaseHTTPRequestHandler):
 class Server(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
     daemon_threads = True
 
-    def __init__(self, path, registry, token, peer_uids=(), socket_gid=None):
+    def __init__(self, path, registry, token, peer_uids=(), socket_gid=None, session_check=None):
         self.registry = registry
+        self.session_check = session_check  # fn(cookie) -> bool: is it an emoncms admin session
         self.token = token
         self.peer_uids = frozenset(peer_uids)  # callers trusted for read-only operations
         if os.path.exists(path):
